@@ -246,12 +246,13 @@ func TestDeliveryJournal(t *testing.T) {
 			t.Errorf("%s = %v (%v), want %v", key, got, ok, want)
 		}
 	}
-	for path, label := range map[string]string{dashboard: "Метрики поставки", journal + "?review=project%2142": "project!42"} {
+	analytics := dashboard + "?view=analytics"
+	for path, label := range map[string]string{analytics: "Метрики поставки", journal + "?review=project%2142": "project!42"} {
 		resp, body := owner.get(path)
-		if path == dashboard && (!strings.Contains(body, "Агент · Codex · высокий") || !strings.Contains(body, "безопасность — ошибка")) {
+		if path == analytics && (!strings.Contains(body, "Агент · Codex · высокий") || !strings.Contains(body, "безопасность — ошибка")) {
 			t.Error("не отображается анализ ИИ")
 		}
-		if path == dashboard && !strings.Contains(body, "1 из 1 · 100.0%") {
+		if path == analytics && !strings.Contains(body, "1 из 1 · 100.0%") {
 			t.Error("не отображается профиль качества")
 		}
 		if resp.StatusCode != http.StatusOK || !strings.Contains(body, label) {

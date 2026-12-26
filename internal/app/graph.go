@@ -3,9 +3,13 @@ package app
 import (
 	"context"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/object"
 
 	"teampulse/internal/domain"
 	"teampulse/internal/gitparse"
@@ -211,4 +215,59 @@ func (a *App) GraphPreview(ctx context.Context, id int64, sha, path string) (git
 	preview := gitparse.FilePreview(ctx, p.RepoURL, a.repoDir(id), a.Cfg.AllowLocalRepos, sha, f)
 	preview.Message = message
 	return preview, nil
+}
+
+type RepositoryTree struct {
+	SHA     string   `json:"sha"`
+	Paths   []string `json:"paths"`
+	Matches int      `json:"matches"`
+}
+
+func (a *App) Snapshot(ctx context.Context, id int64) (*object.Commit, error) {
+	p, err := a.Store.GetProject(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if p.LastSyncedSHA == "" {
+		return nil, domain.ErrNotFound
+	}
+	return gitparse.CachedCommit(ctx, p.RepoURL, a.repoDir(id), a.Cfg.AllowLocalRepos, p.LastSyncedSHA)
+}
+
+func (a *App) RepositoryTree(ctx context.Context, id int64, search string, offset, limit int) (RepositoryTree, error) {
+	out := RepositoryTree{Paths: []string{}}
+	if offset < 0 || limit < 1 || limit > 300 {
+		return out, domain.ErrInvalid
+	}
+	commit, err := a.Snapshot(ctx, id)
+	if err != nil {
+		return out, err
+	}
+	out.SHA = commit.Hash.String()
+	tree, err := commit.Tree()
+	if err != nil {
+		return out, err
+	}
+	walk := object.NewTreeWalker(tree, true, nil)
+	defer walk.Close()
+	search = strings.ToLower(strings.TrimSpace(search))
+	for {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		path, entry, err := walk.Next()
+		if err == io.EOF {
+			return out, nil
+		}
+		if err != nil {
+			return out, err
+		}
+		if entry.Mode == filemode.Dir || !strings.Contains(strings.ToLower(path), search) {
+			continue
+		}
+		if out.Matches >= offset && len(out.Paths) < limit {
+			out.Paths = append(out.Paths, path)
+		}
+		out.Matches++
+	}
 }

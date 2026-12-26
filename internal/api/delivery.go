@@ -14,7 +14,7 @@ import (
 )
 
 func (h *Handler) board(w http.ResponseWriter, r *http.Request) {
-	id, err := PathID(r, "id")
+	id, err := httpx.PathID(r, "id")
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -28,7 +28,7 @@ func (h *Handler) board(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) delivery(w http.ResponseWriter, r *http.Request) {
-	id, err := PathID(r, "id")
+	id, err := httpx.PathID(r, "id")
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -43,7 +43,7 @@ func (h *Handler) delivery(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) recordDelivery(w http.ResponseWriter, r *http.Request) {
-	id, err := PathID(r, "id")
+	id, err := httpx.PathID(r, "id")
 	if err == nil {
 		err = h.saveDelivery(r, id)
 	}

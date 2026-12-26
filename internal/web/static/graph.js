@@ -11,6 +11,7 @@
   const basename = f => f.path.split('/').pop();
   const plural = new Intl.PluralRules('ru');
   const filesCount = n => n + ' ' + ({one: 'файл', few: 'файла', many: 'файлов'})[plural.select(n)];
+  let offset = 0;
   let graph, authors, simulation, controller, debounce;
   let nodes = [], links = [], selected, hover, drag;
   let w, h, panX = 0, panY = 0, scale = 1;
@@ -65,72 +66,9 @@
     }
   }
 
+  let folderLabels = [];
   function draw() {
-    ctx.clearRect(0, 0, w, h);
-    const focus = hover || selected;
-    const visible = new Set([focus]);
-    const x = n => w / 2 + panX + n.x * scale;
-    const y = n => h / 2 + panY + n.y * scale;
-    for (const {source, target, weight} of links) {
-      const lit = focus === source || focus === target ||
-        (focus?.center && source.files) || (focus?.folder && target === focus.folder);
-      if (lit) { visible.add(source); visible.add(target); }
-      ctx.globalAlpha = lit ? .8 : focus ? .06 : .34;
-      ctx.strokeStyle = lit || source.center || source.files ? source.color : '#8695a3';
-      ctx.lineWidth = (.55 + Math.log1p(weight) * .85) * Math.min(scale, 1.5);
-      ctx.beginPath();
-      ctx.moveTo(x(source), y(source));
-      ctx.lineTo(x(target), y(target));
-      ctx.stroke();
-    }
-    const labels = [];
-    for (const n of nodes) {
-      const r = n.r * scale;
-      ctx.globalAlpha = !focus || visible.has(n) ? 1 : .16;
-      ctx.fillStyle = n.color;
-      ctx.beginPath();
-      ctx.arc(x(n), y(n), r, 0, 2 * Math.PI);
-      ctx.fill();
-      if (n === selected || n === hover) {
-        ctx.beginPath();
-        ctx.arc(x(n), y(n), r + 4, 0, 2 * Math.PI);
-        ctx.strokeStyle = n.color;
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-      }
-    }
-    // При отдалении оставляем названия папок вместо подписей отдельных файлов.
-    ctx.globalAlpha = 1;
-    ctx.textAlign = 'center';
-    ctx.lineWidth = 4;
-    ctx.strokeStyle = 'white';
-    ctx.font = '500 13px Onest, sans-serif';
-    ctx.fillStyle = '#086b9e';
-    for (const folder of folders) {
-      folder.hit = null;
-      if (focus && !visible.has(folder)) continue;
-      const text = folder.label.length > 26 ? '…/' + folder.label.slice(-23) : folder.label;
-      const half = ctx.measureText(text).width / 2 + 5;
-      const cx = x(folder), cy = y(folder) - folder.r * scale - 5;
-      if (labels.some(l => Math.abs(l.x - cx) < half + l.half && Math.abs(l.y - cy) < 19)) continue;
-      folder.hit = {x: cx, y: cy, half};
-      labels.push(folder.hit);
-      ctx.strokeText(text, cx, cy);
-      ctx.fillText(text, cx, cy);
-    }
-    ctx.fillStyle = '#2A2A2D';
-    for (const n of [focus, ...nodes]) {
-      if (!n || n.files || (focus && !visible.has(n))) continue;
-      if (!focus && !n.center && scale < (n.file ? .72 : .38)) continue;
-      ctx.font = n.file ? '13px Onest, sans-serif' : '500 15px Onest, sans-serif';
-      const text = n.label.length > 35 ? n.label.slice(0, 31) + '…' : n.label;
-      const half = ctx.measureText(text).width / 2 + 5;
-      const cx = x(n), cy = y(n) + n.r * scale + 21;
-      if (labels.some(l => Math.abs(l.x - cx) < half + l.half && Math.abs(l.y - cy) < 19)) continue;
-      labels.push({x: cx, y: cy, half});
-      ctx.strokeText(text, cx, cy);
-      ctx.fillText(text, cx, cy);
-    }
+    folderLabels = drawTeamPulseGraph(ctx, {w, h, panX, panY, scale, nodes, links, folders, hover, selected});
     reset.textContent = Math.round(scale * 100) + '%';
   }
 
@@ -160,26 +98,29 @@
   }).observe(canvas);
 
   function build() {
-    const center = authors.get(graph.focus);
+    const center = graph.paths ? {name: root.dataset.name} : authors.get(graph.focus);
     if (!center || !graph.files.length) {
-      status.textContent = !authors.size ? 'Синхронизируйте проект, чтобы увидеть историю.' :
+      status.textContent = graph.paths ? 'Файлы не найдены. Измените поиск.' : !authors.size ? 'Синхронизируйте проект, чтобы увидеть историю.' :
         !center.files ? 'За период нет изменений. Выберите другие даты или автора.' :
         'Нет подходящих файлов. Измените поиск или фильтр.';
       return;
     }
     status.textContent = '';
     const grouped = grouping.value !== 'off';
-    const limit = Number(fields.limit.value);
+    const limit = graph.paths || graph.pull ? Infinity : Number(fields.limit.value);
     const people = new Map();
     const groups = new Map();
     function addAuthor(a) {
       const main = a === center;
-      const node = {author: a, label: name(a), center: main, r: main ? 19 : 12, color: main ? blue : green};
+      const node = {author: a, label: name(a), center: main, r: main ? 19 : 12, color: main ? blue : a.color || green};
       if (main) node.fx = node.fy = 0;
       people.set(a.id, node);
       nodes.push(node);
     }
     addAuthor(center);
+    if (graph.pull) for (const a of authors.values()) {
+      if (a !== center && a.featured) addAuthor(a);
+    }
     for (const file of graph.files) {
       const label = grouped ? folderName(file.path) : null;
       let folder = groups.get(label);
@@ -191,14 +132,18 @@
         folders.push(folder);
         nodes.push(folder);
       }
-      const node = {file, folder, label: basename(file), color: grey, r: 5 + 2.5 * Math.log1p(file.commits)};
+      const node = {file, folder, label: basename(file), color: file.color || grey, r: 5 + 2.5 * Math.log1p(file.commits)};
       nodes.push(node);
       if (folder) folder.files.push(node);
+      if (graph.paths || graph.pull) {
+        links.push({source: folder || nodes[0], target: node, weight: 1});
+        if (!graph.pull) continue;
+      }
       for (const e of file.edges) {
         const a = authors.get(e.author);
         if (!people.has(a.id) && a.visible && nodes.length < limit) addAuthor(a);
         const source = people.get(e.author);
-        if (!source) continue;
+        if (!source || (source.center && graph.pull)) continue;
         links.push({source: source.center && folder ? folder : source, target: node, weight: e.commits});
       }
     }
@@ -248,7 +193,7 @@
     box.className = 'graph-preview';
     try {
       const params = new URLSearchParams({sha: file.last_sha, path: file.last_path || file.path});
-      const response = await fetch(root.dataset.endpoint + '/file?' + params, {signal: request.signal});
+      const response = await fetch(root.dataset.endpoint + (graph.paths ? '/tree?' : '/file?') + params, {signal: request.signal});
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (request.signal.aborted) return;
@@ -296,7 +241,7 @@
         close.className = 'btn btn-outline';
         close.onclick = () => dialog.close();
         element('h2', file.last_path || file.path, dialog);
-        element('p', name(authors.get(file.last_author)) + ' · ' + file.last_sha.slice(0, 8), dialog);
+        element('p', (graph.paths ? root.dataset.name : name(authors.get(file.last_author))) + ' · ' + file.last_sha.slice(0, 8), dialog);
         dialog.append(code.cloneNode(true));
         dialog.onclose = () => dialog.remove();
         dialog.showModal();
@@ -309,16 +254,32 @@
   function choose(node) {
     previewRequest?.abort();
     if (node?.files) return openFolder(node);
+    if (graph.paths && node?.center) node = null;
     selected = nodes.includes(node) ? node : null;
     hover = null;
     draw();
     panel.replaceChildren();
     panel.scrollTop = 0;
     if (node) add('button', '← К обзору', () => choose(null));
-    if (node?.file) {
+    if (graph.pull) {
+      if (node?.file) {
+        add('h2', node.file.path);
+        for (const e of node.file.edges) person(authors.get(e.author), e.commits + ' комм.');
+        if (!node.file.edges.length) add('p', 'Нет истории до открытия PR');
+        return;
+      }
+      if (node?.author) {
+        add('h2', name(node.author));
+        add('p', node.author.detail);
+      } else {
+        add('h2', 'Участники PR');
+        for (const a of authors.values()) if (a.featured) person(a, a.detail);
+      }
+    } else if (node?.file) {
       const f = node.file;
       add('h2', basename(f));
       add('p', f.path);
+      if (graph.paths) return showPreview(f);
       add('h3', 'Последнее изменение за период');
       person(authors.get(f.last_author), f.last_sha.slice(0, 8));
       add('p', new Date(f.last).toLocaleString('ru-RU', {timeZone:'UTC'}) + ' UTC');
@@ -346,6 +307,12 @@
           load();
         }).className = 'btn btn-accent';
       }
+    } else if (graph.paths) {
+      add('h2', root.dataset.name);
+      add('p', 'Коммит ' + graph.sha.slice(0, 8) + ' · ' + filesCount(graph.matches));
+      const step = Number(fields.limit.value);
+      if (offset) add('button', '← Предыдущая страница', () => load(offset - step));
+      if (offset + step < graph.matches) add('button', 'Следующая страница →', () => load(offset + step));
     } else {
       const a = authors.get(graph.focus);
       if (!a) return;
@@ -364,7 +331,7 @@
     }
     if (!node?.file) {
       const files = nodes.filter(n => n.file && (!node || n.file.edges.some(e => e.author === node.author.id)));
-      add('h3', 'Файлы на графе · ' + files.length + (node ? '' : ' из ' + graph.matches));
+      add('h3', 'Файлы на графе · ' + (offset && files.length ? (offset + 1) + '–' : '') + (offset + files.length) + (node ? '' : ' из ' + graph.matches));
       if (!folders.length) {
         for (const n of files) add('button', n.file.path, () => choose(n));
       } else {
@@ -411,8 +378,8 @@
     zoom(Math.exp(-Math.sign(e.deltaY) * .14), e.offsetX - w / 2, e.offsetY - h / 2);
   };
   function folderAt(e) {
-    return folders.find(({hit}) => hit && Math.abs(e.offsetX - hit.x) <= hit.half &&
-      Math.abs(e.offsetY - hit.y + 5) <= 10);
+    return folderLabels.find(({x, y, half}) => Math.abs(e.offsetX - x) <= half &&
+      Math.abs(e.offsetY - y + 5) <= 10)?.folder;
   }
   function hit(e) {
     const x = e.offsetX - w / 2 - panX, y = e.offsetY - h / 2 - panY;
@@ -465,6 +432,7 @@
     nodes = [];
     links = [];
     folders = [];
+    folderLabels = [];
   }
   grouping.onchange = () => {
     if (!nodes.length) return;
@@ -473,7 +441,14 @@
     choose(null);
   };
 
-  async function load() {
+  async function load(start = 0) {
+    offset = typeof start === 'number' ? start : 0;
+    const tree = fields.view.value === 'tree';
+    root.classList.toggle('tree-view', tree);
+    fields.from.disabled = fields.to.disabled = tree;
+    root.querySelector('#graph-limit').textContent = tree ? 'Файлов на странице' : 'Лимит узлов';
+    fields.q.placeholder = tree ? 'Поиск по пути' : 'Поиск по пути или автору';
+    fields.q.setAttribute('aria-label', fields.q.placeholder);
     clearTimeout(debounce);
     controller?.abort();
     const request = new AbortController();
@@ -481,19 +456,25 @@
     clearLayout();
     draw();
     panel.replaceChildren();
-    status.textContent = 'Загружаем историю…';
+    status.textContent = tree ? 'Загружаем структуру…' : 'Загружаем историю…';
     try {
-      const params = new URLSearchParams(new FormData(form));
-      const response = await fetch(root.dataset.endpoint + '?' + params, {signal: request.signal});
+      const params = tree ? new URLSearchParams({q: fields.q.value, limit: fields.limit.value, offset}) :
+        new URLSearchParams(new FormData(form));
+      const response = await fetch(root.dataset.endpoint + (tree ? '/tree?' : '?') + params, {signal: request.signal});
       const data = await response.json();
       if (request.signal.aborted) return;
+      if (tree && response.status === 404) throw new Error('Сначала синхронизируйте репозиторий.');
       if (!response.ok) throw new Error(data.error || 'Проверьте выбранный период.');
       graph = data;
-      authors = new Map(graph.authors.map(a => [a.id, a]));
-      const options = [...graph.authors].sort((a,b) => name(a).localeCompare(name(b)))
-        .map(a => new Option(name(a) + (a.email ? ' · ' + a.email : ''), a.id));
-      fields.author.replaceChildren(...options);
-      fields.author.value = graph.focus;
+      if (tree) {
+        graph.files = graph.paths.map(path => ({path, last_sha: graph.sha, commits: 1}));
+      } else {
+        authors = new Map(graph.authors.map(a => [a.id, a]));
+        const options = [...graph.authors].sort((a,b) => name(a).localeCompare(name(b)))
+          .map(a => new Option(name(a) + (a.email ? ' · ' + a.email : ''), a.id));
+        fields.author.replaceChildren(...options);
+        fields.author.value = graph.focus;
+      }
       build();
       choose(null);
     } catch (error) {
@@ -503,7 +484,24 @@
     }
   }
   form.onsubmit = e => { e.preventDefault(); load(); };
-  form.onchange = e => { if (['author','limit','mode'].includes(e.target.name)) load(); };
+  form.onchange = e => {
+    if (e.target.name === 'view') fields.q.value = '';
+    if (['view','author','limit','mode'].includes(e.target.name)) load();
+  };
   fields.q.oninput = () => { clearTimeout(debounce); debounce = setTimeout(load, 300); };
+  root.addEventListener('pullgraph', ({detail}) => {
+    clearTimeout(debounce);
+    controller?.abort();
+    clearLayout();
+    root.classList.toggle('analyzing', !!detail);
+    root.querySelector('#pr-focus').hidden = !detail;
+    if (!detail) return load();
+    root.querySelector('#pr-focus strong').textContent = detail.title;
+    graph = detail;
+    authors = detail.authors;
+    offset = 0;
+    build();
+    choose(null);
+  });
   load();
 })();

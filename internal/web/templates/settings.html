@@ -21,12 +21,13 @@
     <label class="field">Ветка <input name="branch" {{if $p.SourceLocked}}readonly{{end}} value="{{.Form.Branch}}" placeholder="по умолчанию — основная"></label>
     <label class="field">Новый токен доступа <input type="password" name="token" autocomplete="off" placeholder="{{if $p.HasToken}}сохранён до смены адреса{{else}}не задан{{end}}"></label>
     <fieldset class="span2 fieldset">
-      <legend>Интеграция с Т1 Код</legend>
+      <legend>Интеграция с платформой</legend>
+      <p class="note">Для github.com PR загружаются автоматически. Публичные проекты доступны без токена в пределах лимита API. Для назначения у провайдера нужны права записи.</p>
       <div class="form-grid form-grid-3">
         <label class="field">Платформа
           {{if $p.SourceLocked}}<input type="hidden" name="provider" value="{{$p.Provider}}">{{end}}
           <select name="provider" {{if $p.SourceLocked}}disabled{{end}}>
-            <option value="none" {{if ne .Form.Provider "t1code"}}selected{{end}}>Только Git</option>
+            <option value="none" {{if ne .Form.Provider "t1code"}}selected{{end}}>Git / GitHub</option>
             <option value="t1code" {{if eq .Form.Provider "t1code"}}selected{{end}}>Т1 Код / Сфера.Код</option>
           </select>
         </label>

@@ -102,6 +102,7 @@ func (c Commit) LocalTime() time.Time {
 
 // MergeRequest — merge request из Т1 Код.
 type MergeRequest struct {
+	Details       *Pull      `json:"-"`
 	ProjectID     int64      `json:"-"`
 	IID           int        `json:"iid"`
 	Title         string     `json:"title"`

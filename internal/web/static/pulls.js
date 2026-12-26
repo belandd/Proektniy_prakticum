@@ -1,0 +1,310 @@
+(() => {
+  const $ = id => document.getElementById('pr-' + id);
+  const root = document.getElementById('reviews'), graph = document.querySelector('.graph');
+  const [graphTab, pullTab] = root.querySelectorAll('.pr-tabs button');
+  const form = $('filters'), fields = form.elements, dialog = $('detail'), panel = $('content');
+  const statuses = {unassigned:'Ожидает назначения', assigned:'Ревьюер назначен', review:'Ревью начато',
+    changes:'Требуются изменения', again:'Ожидает повторного ревью', approved:'Одобрено', draft:'Черновик',
+    merged:'Объединено', closed:'Закрыто', unknown:'История не загружена'};
+  const levels = {late:'Просрочено', long:'Долгое ожидание', attention:'Внимание', normal:'В норме'};
+  const criteria = ['Покрытие','Глубина опыта','Актуальность','Опыт ревью','Доступность'];
+  const timings = {assignment:'До назначения',first:'До первого ревью',ready:'От готовности до ревью',response:'Ответ ревьюера',approval:'До одобрения',merge:'До объединения',repeat:'Повторное ревью'};
+  const missing = 'Нет данных';
+  let board, position = 0, focusPR, busy = false;
+  const date = t => !t || t.startsWith('0001') ? missing : new Date(t).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'});
+  const duration = s => s == null ? missing : s < 60 ? Math.floor(s)+' с' : s < 3600 ? Math.floor(s/60)+' мин' :
+    s < 86400 ? Math.floor(s/3600)+' ч '+Math.floor(s%3600/60)+' мин' : Math.floor(s/86400)+' д '+Math.floor(s%86400/3600)+' ч';
+  const name = k => board.People[k]?.Name || k || missing;
+  const pct = x => Math.round(100*x)+'%';
+  const age = r => r.Pending ? Math.max(0,(Date.now()-Date.parse(r.Start))/1000) : r.Times.first;
+  const files = r => r.Changes || [];
+  const assigned = r => r.Assigned || [];
+  const top = r => (r.Ranking || []).slice(0,3);
+  const volume = r => files(r).reduce((s,f)=>s+f.additions+f.deletions,0);
+  function el(parent,tag,text,cls) {
+    const n = document.createElement(tag);
+    if (text != null) n.textContent = text;
+    if (cls) n.className = cls;
+    parent.append(n);
+    return n;
+  }
+  function btn(parent,label,fn,cls='pr-text') {
+    const b = el(parent,'button',label,cls);
+    b.type='button'; b.onclick=fn; return b;
+  }
+  function person(parent,k) {
+    el(parent,'span',Array.from(name(k))[0].toUpperCase(),'pr-avatar');
+    parent.append(name(k));
+  }
+  function link(parent,r) {
+    const text = '#'+r.iid+' '+r.title;
+    if (!/^https?:\/\//i.test(r.URL)) return el(parent,'strong',text);
+    const a = el(parent,'a',text);
+    a.href=r.URL; a.target='_blank'; a.rel='noopener noreferrer'; return a;
+  }
+  function group(parent,title) {
+    const d=el(parent,'details'); el(d,'summary',title); return d;
+  }
+  function show(pulls,detail) {
+    if (dialog.open) dialog.close();
+    if (!$('board').hidden) position=scrollY;
+    $('board').hidden=!pulls; graph.hidden=pulls;
+    graphTab.setAttribute('aria-pressed',!pulls); pullTab.setAttribute('aria-pressed',pulls);
+    if (detail || graph.classList.contains('analyzing')) graph.dispatchEvent(new CustomEvent('pullgraph',{detail}));
+    window.scrollTo(0,pulls ? position : 0);
+  }
+  graphTab.onclick=()=>show(false);
+  pullTab.onclick=()=>show(true);
+  $('focus').querySelector('button').onclick=()=>show(true);
+  $('close').onclick=()=>dialog.close();
+  function analyze(r) {
+    const authors=new Map(), preferred=top(r).map(c=>c.Key);
+    const focus=r.author_login || '#author';
+    const add=k=>{
+      const main=k===focus, active=assigned(r).includes(k), recommended=preferred.includes(k);
+      const count=r.History?.[k]?.Files || 0;
+      const coverage=r.Ranking?.find(c=>c.Key===k)?.Parts[0] ?? count/files(r).length;
+      const role=main?'Автор':active?'Назначен':recommended?'Кандидат':'Разработчик';
+      authors.set(k,{id:k,name:main?r.author_name || k:name(k),visible:true,featured:main||active||recommended,
+        color:active?'#8052c8':recommended?'#19845c':'#61708b', detail:main?role:role+' · '+pct(coverage)});
+    };
+    [focus,...assigned(r),...preferred].forEach(add);
+    const changes=files(r).map(f=>{
+      const edges=Object.entries(f.People || {}).map(([author,h])=>{add(author);return {author,commits:h.Count};});
+      return {path:f.path,edges,commits:edges.reduce((s,e)=>s+e.commits,0),
+        color:edges.some(e=>r.Ranking?.some(c=>c.Key===e.author)) ? null : '#d88124'};
+    });
+    show(false,{title:'#'+r.iid+' '+r.title,pull:true,authors,focus,files:changes,matches:changes.length});
+  }
+  function options(field,title,entries) {
+    const selected=field.value;
+    field.replaceChildren(new Option(title,''));
+    for(const [k,v] of entries) field.add(new Option(v,k));
+    if([...field.options].some(o=>o.value===selected)) field.value=selected;
+  }
+  function render() {
+    const b=board;
+    $('config').disabled=false;
+    $('count').textContent=b.Pending;
+    $('count').title='Ожидают первого ревью по загруженным данным';
+    $('update').textContent=(b.Provider || 'Нет подключения')+' · Обновлено '+date(b.Updated);
+    $('sync').disabled=!b.Provider;
+    const partial=b.Rows.filter(r=>!r.EventsOK||!r.FilesOK).length;
+    $('notice').textContent=[b.Warning,partial?'Неполные данные по '+partial+' PR. Без истории ревью они видны в «Все PR».':''].filter(Boolean).join(' ');
+    $('stats').replaceChildren();
+    for(const [label,v] of [['Открыто',b.Open],['Без ревьюера',b.Unassigned],['Ждут ревью',b.Pending],['На ревью',b.Reviewing],['Просрочено',b.Late],['Среднее',duration(b.Mean)],['Медиана',duration(b.Median)]]) {
+      const card=el($('stats'),'div',label); el(card,'b',v);
+    }
+    $('period').textContent='До первого ревью · созданы с '+date(b.From)+' по '+date(b.To)+' · '+b.Sample+' PR';
+    const people=Object.values(b.People).sort((a,c)=>c.Waiting-a.Waiting || a.Name.localeCompare(c.Name));
+    const load=$('load').querySelector('div'); load.replaceChildren();
+    el(load,'small','За период '+date(b.From)+' — '+date(b.To)+' · выберите имя для просмотра активных назначений');
+    for(const u of people) {
+      const line=el(load,'div',null,'pr-flex');
+      btn(line,u.Name,()=>{form.reset();fields.queue.value='active';fields.reviewer.value=u.Key;$('extra').hidden=false;$('load').open=false;list();});
+      el(line,'small','Активных '+u.Active+' · Ждут ответа '+u.Waiting+' · Просрочено '+u.Late+' · Медиана '+duration(u.Median)+' · Проверено '+u.Done);
+    }
+    options(fields.status,'Все статусы',Object.entries(statuses));
+    options(fields.author,'Все авторы',[...new Map(b.Rows.map(r=>[r.author_login,r.author_name||r.author_login]))]);
+    options(fields.reviewer,'Все ревьюеры',people.map(u=>[u.Key,u.Name]));
+    list();
+  }
+  function list() {
+    if(!board)return;
+    const f=Object.fromEntries(new FormData(form));
+    const rows=board.Rows.filter(r=>{
+      if(f.queue==='pending'&&!r.Pending || f.queue==='active'&&!r.Active || f.queue==='late'&&r.Level!=='late' ||
+        f.queue==='free'&&(!r.Active||assigned(r).length) || f.status&&r.Status!==f.status ||
+        f.author&&r.author_login!==f.author || f.reviewer&&!assigned(r).includes(f.reviewer))return false;
+      const t=Date.parse(r.created_at);
+      if(f.from&&t<new Date(f.from+'T00:00:00') || f.to&&t>new Date(f.to+'T23:59:59.999'))return false;
+      if(f.branch&&![r.Source,r.Target].some(v=>v.toLowerCase().includes(f.branch.toLowerCase())))return false;
+      return !f.q || ['#'+r.iid,r.title,r.author_name,r.author_login,...assigned(r),...assigned(r).map(name),...files(r).map(x=>x.path)]
+        .join(' ').toLowerCase().includes(f.q.trim().toLowerCase());
+    });
+    const by={new:r=>Date.parse(r.created_at),time:r=>age(r)??-1,files:r=>files(r).length,size:volume}[f.order];
+    if(by)rows.sort((a,b)=>by(b)-by(a));
+    $('heading').textContent='Очередь · '+rows.length;
+    const box=$('list');box.replaceChildren();
+    if(!rows.length)el(box,'p',!board.Rows.length?'Нет загруженных PR. Проверьте подключение и нажмите «Обновить PR».':'По этим фильтрам очередь пуста. Выберите «Все PR» или измените условия.');
+    for(const r of rows){
+      const line=el(box,'article',null,'pr-row');
+      const info=el(line,'div');link(info,r);
+      const author=el(info,'small');person(author,r.author_login);
+      el(info,'small',r.Source+' → '+r.Target+' · '+date(r.created_at));
+      const state=el(line,'div');el(state,'strong',statuses[r.Status]);
+      const timer=el(state,'small');timer.dataset.iid=r.iid;
+      el(state,'small',r.FilesOK?'Файлов '+files(r).length+' · '+size(r):'Файлы не загружены');
+      const who=el(line,'div');
+      el(who,'div',assigned(r).length?assigned(r).map(name).join(', ')+' · '+(r.Mode==='local'?'локально':(board.Provider || 'провайдер')):'Не назначен');
+      el(who,'small',top(r).map(c=>name(c.Key)+' '+Math.round(c.Score)).join(' · ') || (r.FilesOK?'Нет подходящей истории':'Нет расчёта'));
+      const actions=el(line,'div');
+      if(r.Active)btn(actions,assigned(r).length?'Изменить':'Назначить',()=>openPR(r,true),'btn btn-outline');
+      btn(actions,'Подробнее',()=>openPR(r));
+      line.onclick=e=>{if(!e.target.closest('a,button'))openPR(r);};
+    }
+    tick();
+  }
+  function size(r){
+    if(files(r).some(f=>f.additions<0)) return missing;
+    return '+'+files(r).reduce((s,f)=>s+f.additions,0)+' / −'+files(r).reduce((s,f)=>s+f.deletions,0);
+  }
+  function tick(){
+    if(!board)return;
+    const rows=new Map(board.Rows.map(r=>[r.iid,r]));
+    root.querySelectorAll('[data-iid]').forEach(n=>{
+      const r=rows.get(+n.dataset.iid);if(!r)return;
+      const h=age(r)/3600,[a,b,c]=board.Config.Hours;
+      const key=h>c?'late':h>=b?'long':h>=a?'attention':'normal';
+      n.textContent=(r.Pending?levels[key]+' · ':'До ревью · ')+duration(age(r));
+      if(r.Pending)n.className='pr-tag '+key;
+    });
+  }
+  setInterval(tick,10000);
+  form.onsubmit=e=>e.preventDefault();
+  form.oninput=list;
+  form.onreset=()=>setTimeout(list);
+  $('more').onclick=()=>{$('extra').hidden=!$('extra').hidden;};
+  function openPR(r,edit=false) {
+    focusPR=r.iid;
+    panel.replaceChildren();
+    if(!dialog.open)dialog.showModal();
+    dialog.scrollTop=0;
+    link(el(panel,'h2'),r);
+    const info=el(panel,'div');person(info,r.author_login);
+    el(panel,'p',r.Source+' → '+r.Target+' · '+statuses[r.Status]+'\nСоздан '+date(r.created_at));
+    el(panel,'div').dataset.iid=r.iid;tick();
+    if(board.Provider==='GitHub'){
+      const bar=el(panel,'div',null,'pr-flex');
+      const note=el(bar,'small','Обновлено '+date(r.Fetched?.startsWith('0001')?board.Updated:r.Fetched));
+      btn(bar,'Обновить этот PR',async()=>{
+        note.textContent='Запрашиваем GitHub…';
+        if(await request('/'+r.iid+'/sync','POST',undefined,note)&&dialog.open&&focusPR===r.iid)
+          openPR(board.Rows.find(x=>x.iid===r.iid));
+      });
+    }
+    if(files(r).length)btn(panel,'Показать на графе',()=>analyze(r),'btn btn-accent');
+    if(r.Body)el(group(panel,'Описание'),'p',r.Body);
+    if(r.Mode==='local')el(panel,'small','У провайдера · '+((r.Remote||[]).map(name).join(', ')||'нет назначений'));
+    const stats=group(panel,'Время ревью');
+    for(const [k,v] of Object.entries(timings))el(stats,'small',v+' · '+duration(r.Times[k]));
+    const assignment=el(panel,'div',null,'pr-box');
+    el(assignment,'strong','Ревьюеры · '+(r.Mode==='local'?'только TeamPulse':board.Provider || 'провайдер'));
+    el(assignment,'p',assigned(r).map(name).join(', ') || 'Нет назначений');
+    const selected=new Set(assigned(r));
+    const controls=new Map();
+    if(r.Active){
+      const choose=group(assignment,'Назначить или заменить');
+      choose.open=edit;
+      const search=el(choose,'input');search.placeholder='Поиск разработчика';
+      const choices=el(choose,'div',null,'pr-choices');
+      const keys=[...new Set([...selected,...top(r).map(c=>c.Key),...Object.keys(board.People)])];
+      for(const k of keys){
+        if(k===r.author_login||r.ExcludedAuthors?.includes(k))continue;
+        const label=el(choices,'label',name(k)+' · '+(board.People[k]?.Waiting ?? '—')+' в ожидании');
+        const check=el(label,'input');check.type='checkbox';check.checked=selected.has(k);
+        check.onchange=()=>check.checked?selected.add(k):selected.delete(k);
+        controls.set(k,check);
+      }
+      search.oninput=()=>{for(const [k,v] of controls)v.parentNode.hidden=!(name(k)+' '+k).toLowerCase().includes(search.value.toLowerCase());};
+      btn(choose,'Снять все',()=>{selected.clear();for(const v of controls.values())v.checked=false;});
+      const publish=el(el(choose,'label','Синхронизировать с '+(board.Provider||'провайдером')),'input');
+      publish.type='checkbox';publish.disabled=!board.CanPublish;
+      el(choose,'small',board.CanPublish?'Для записи нужен подтверждённый логин. Без отметки изменения останутся в TeamPulse.':'Без авторизованного подключения доступны локальные назначения.');
+      const msg=el(choose,'p');msg.setAttribute('role','status');
+      btn(choose,'Сохранить назначение',async()=>{
+        const overloaded=[...selected].filter(k=>!assigned(r).includes(k)&&board.People[k]?.Waiting>=board.Config.Overload);
+        if(overloaded.length&&!confirm('Высокая нагрузка у '+overloaded.map(name).join(', ')+'. Продолжить?'))return;
+        msg.textContent='Сохраняем…';
+        const ok=await request('/'+r.iid+'/reviewers','PUT',{Before:assigned(r),After:[...selected],Publish:publish.checked},msg);
+        if(ok&&dialog.open&&focusPR===r.iid){
+          openPR(board.Rows.find(x=>x.iid===r.iid));
+          panel.prepend(el(document.createDocumentFragment(),'p',publish.checked?'Провайдер подтвердил назначение':'Сохранено в TeamPulse','pr-success'));
+        }
+      },'btn btn-accent');
+    }
+    el(panel,'h3','Рекомендуемые ревьюеры');
+    if(r.MissingCommits)el(panel,'p','Нет подтверждённого списка коммитов. Рейтинг временно недоступен.');
+    else if(!r.FilesOK)el(panel,'p','Список файлов неполный. Повторите синхронизацию.');
+    else if(top(r).length<2)el(panel,'p','Мало подходящих участников с историей до открытия PR. Автор, боты и недоступные аккаунты исключены.');
+    if(!r.ReviewData)el(panel,'small','Недостаточно истории ревью. Вес распределён между остальными критериями.');
+    const total=files(r).filter(f=>!f.excluded).length;
+    let more;
+    (r.Ranking||[]).forEach((c,i)=>{
+      if(i===3)more=group(panel,'Остальные кандидаты · '+(r.Ranking.length-3));
+      const box=el(more||panel,'div',null,'pr-box'), h=r.History[c.Key];
+      const title=el(box,'strong');person(title,c.Key);title.append(' · '+c.Score.toFixed(1)+'/100');
+      el(box,'p','Знакомые файлы '+h.Files+' из '+total+' ('+pct(c.Parts[0])+') · '+h.Commits+' комм. за '+h.Days+' дн.\nПоследняя работа '+date(h.Last)+' · В ожидании '+board.People[c.Key].Waiting+' PR');
+      if(h.Modules)el(box,'small','Для новых файлов ('+h.Modules+') учтён опыт в каталоге с коэффициентом 0,25.');
+      const calc=group(box,'Расчёт соответствия');
+      const weights=board.Config.Weights.map((w,j)=>j===3&&!r.ReviewData?0:w), sum=weights.reduce((a,b)=>a+b);
+      criteria.forEach((v,j)=>el(calc,'small',v+' · '+(j===3&&!r.ReviewData?missing:pct(c.Parts[j])+' × вес '+pct(weights[j]/sum)+' = '+(100*c.Parts[j]*weights[j]/sum).toFixed(1))));
+      if(r.Active)btn(box,'Выбрать для назначения',()=>{
+        const check=controls.get(c.Key);check.checked=true;selected.add(c.Key);
+        assignment.querySelector('details').open=true;assignment.scrollIntoView();
+      });
+    });
+    el(panel,'h3','Изменённые файлы · '+files(r).length);
+    const folders=new Map();
+    for(const f of files(r)){
+      const dir=f.path.slice(0,f.path.lastIndexOf('/')+1)||'Корень проекта';
+      if(!folders.has(dir))folders.set(dir,group(panel,dir));
+      const box=el(folders.get(dir),'div',null,'pr-box');
+      el(box,'strong',f.path);
+      el(box,'small',f.kind+' · '+(f.additions<0?missing:'+'+f.additions+' / −'+f.deletions)+(f.excluded?' · Вне расчёта':''));
+      if(f.previous_path)el(box,'small','Ранее '+f.previous_path);
+      for(const [k,h] of Object.entries(f.People||{}))el(box,'small',name(k)+' · '+h.Count+' комм. · '+date(h.Last));
+    }
+    el(panel,'h3','История событий');
+    const timeline=[[r.created_at,'Создано']];
+    const eventNames={...statuses,revision:'Новая версия',ready:'Готово к ревью',assign:'Назначение',remove:'Снятие',reopen:'Открыто повторно',review:'Ревью'};
+    for(const e of r.Events||[])timeline.push([e.At,[eventNames[e.Kind]||e.Kind,e.Actor,e.Target&&name(e.Target)].filter(Boolean).join(' · ')]);
+    if(r.first_review_at)timeline.push([r.first_review_at,'Первое ревью']);
+    if(r.merged_at)timeline.push([r.merged_at,'Объединено']);else if(r.closed_at)timeline.push([r.closed_at,'Закрыто']);
+    for(const e of r.Audit||[])timeline.push([e.At,e.Actor+' · '+((e.Before||[]).map(name).join(', ')||'—')+' → '+((e.After||[]).map(name).join(', ')||'—')+' · '+({failed:'Не подтверждено',provider:'Провайдер',local:'Локально'})[e.Mode]]);
+    timeline.sort(([a],[b])=>Date.parse(a)-Date.parse(b)).forEach(([t,v])=>el(panel,'p',date(t)+' · '+v));
+  }
+  $('config').onclick=()=>{
+    focusPR=null;
+    panel.replaceChildren();dialog.showModal();
+    el(panel,'h2','Параметры проекта');
+    const cfg=structuredClone(board.Config);
+    function field(title,obj,key) {
+      const n=el(el(panel,'label',title),'input');n.type='number';n.value=obj[key];
+      n.oninput=()=>{obj[key]=Number(n.value);};
+    }
+    ['Внимание, ч','Долгое ожидание, ч','Просрочка, ч'].forEach((s,i)=>field(s,cfg.Hours,i));
+    field('Порог нагрузки, PR',cfg,'Overload');field('Полураспад опыта, дней',cfg,'HalfLife');
+    el(panel,'h3','Веса критериев');
+    criteria.forEach((s,i)=>field(s,cfg.Weights,i));
+    const msg=el(panel,'p');
+    btn(panel,'Сохранить',async()=>{if(await request('/settings','PUT',cfg,msg))dialog.close();},'btn btn-accent');
+  };
+  async function request(path='',method='GET',body,target=$('notice')){
+    if(busy)return false;
+    busy=true;
+    $('sync').disabled=true;
+    try{
+      const res=await fetch(root.dataset.url+path+'?days='+$('days').value,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':root.dataset.csrf},body:JSON.stringify(body)});
+      const data=await res.json();
+      if(!res.ok)throw new Error(data.error || 'Нет доступа к проекту');
+      if((!board || !board.Rows.length) && !data.Pending && data.Rows.some(r=>r.Status==='unknown'))fields.queue.value='active';
+      board=data;render();return true;
+    }catch(e){
+      target.textContent=e.message;
+      if(!board)$('update').textContent='Ошибка подключения';
+      return false;
+    }finally{busy=false;$('sync').disabled=!!board&&!board.Provider;}
+  }
+  $('sync').onclick=async()=>{
+    $('notice').textContent='Синхронизация…';
+    if(!await request('/sync','POST')){
+      const msg=$('notice').textContent;
+      await request();
+      if(!board?.Warning)$('notice').textContent=msg;
+    }
+  };
+  $('days').onchange=()=>request();
+  $('config').disabled=true;
+  request().then(ok=>{$('config').disabled=!ok;});
+})();

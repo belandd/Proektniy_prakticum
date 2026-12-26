@@ -64,3 +64,14 @@
 .graph-reader::backdrop { background: #192b3f66; }
 .graph-reader .btn { float: right; margin-left: 12px; }
 .graph-reader pre { clear: both; max-height: 65vh; font-size: 14px; }
+
+.graph-view { grid-column: 1 / -1; justify-self: start; flex-wrap: wrap; }
+.graph.tree-view .history-only, .graph:not(.tree-view) .tree-only { display: none; }
+.graph.tree-view #graphFilters { grid-template-columns: auto minmax(0, 1fr) auto; }
+.graph.tree-view .graph-tools { grid-column: 2; grid-row: 2; justify-content: flex-start; }
+.graph.tree-view .graph-grouping { margin-left: 0; }
+@media (max-width: 1000px) {
+  .graph.tree-view #graphFilters { grid-template-columns: 1fr auto; }
+  .graph.tree-view .graph-tools { grid-column: 1 / -1; grid-row: 3; }
+  .graph-view { border-radius: 20px; }
+}

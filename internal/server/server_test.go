@@ -121,6 +121,8 @@ func TestAPIFlow(t *testing.T) {
 		{"GET", "/api/projects/abc", "", 400},
 		{"GET", fmt.Sprintf("/api/projects/%d/metrics?from=2026-05-01&to=2026-01-01", p.ID), "", 400},
 		{"GET", fmt.Sprintf("/api/projects/%d/metrics?from=01.01.2026", p.ID), "", 400},
+		{"GET", fmt.Sprintf("/api/projects/%d/metrics?team=abc", p.ID), "", 400},
+		{"GET", fmt.Sprintf("/api/projects/%d/metrics?team=-1", p.ID), "", 400},
 		{"POST", "/api/projects", `{"name":"x","repo_url":"ftp://bad"}`, 400},
 		{"POST", "/api/projects", `{"name":`, 400},
 		{"POST", "/api/projects", `{"unknown":1}`, 400},
@@ -377,9 +379,12 @@ func TestPagesRender(t *testing.T) {
 	rep, _ := e.app.GenerateReport(context.Background(), p.ID, app.DefaultPeriod(30, time.Now()), 0, "manual")
 
 	pages := map[string]string{
-		"/":                  "pages",
-		"/projects/1":        "Коммиты по неделям",
-		"/projects/1?days=7": "Выводы",
+		"/":                                 "pages",
+		"/projects/1":                       "Коммиты по неделям",
+		"/projects/1?days=7&view=analytics": "Выводы",
+		"/projects/1?days=7&view=team":      "Вклад разработчиков",
+		"/static/workspace.css":             ".riskpanel",
+		"/static/tables.js":                 "dataset.label",
 		"/projects/1/authors/" + fmt.Sprint(authors[0].ID): "Мой вклад",
 		"/projects/1/reports":                              "Сформировать отчёт",
 		"/projects/1/settings":                             "Команды",
@@ -390,6 +395,10 @@ func TestPagesRender(t *testing.T) {
 	}
 	for path, want := range pages {
 		resp, b := c.get(path)
+		if path == "/projects/1" && (strings.Contains(b, "Все метрики и как они считаются") ||
+			strings.Contains(b, "Вклад разработчиков") || strings.Count(b, `class="riskrow"`) > 3) {
+			t.Error("обзор содержит лишние разделы или больше трёх рисков")
+		}
 		if resp.StatusCode != http.StatusOK || !strings.Contains(b, want) {
 			t.Errorf("%s: %d, нет %q", path, resp.StatusCode, want)
 		}
@@ -439,7 +448,7 @@ func TestProjectScoringPolicy(t *testing.T) {
 		"from": {period.From.Format("2006-01-02")}, "to": {period.To.Add(-time.Second).Format("2006-01-02")}, "team": {fmt.Sprint(team.ID)},
 	}
 	projectURL := fmt.Sprintf("/projects/%d", p.ID)
-	resp, body := owner.get(projectURL + "?" + filter.Encode())
+	resp, body := owner.get(projectURL + "?view=team&" + filter.Encode())
 	action := regexp.MustCompile(`action="([^"]+)" class="scoring-form"`).FindStringSubmatch(body)
 	if resp.StatusCode != http.StatusOK || len(action) != 2 || !strings.Contains(body, `name="commit_linked" value="1"`) {
 		t.Fatalf("панель с общей политикой: %d, %v", resp.StatusCode, action)
@@ -536,6 +545,14 @@ func TestReviewUserFlows(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, `value="`+q.Get("from")+`"`) || !strings.Contains(body, fmt.Sprintf(`value="%d" selected`, team.ID)) {
 		t.Fatal("форма отчёта потеряла срез")
 	}
+	for _, path := range []string{"/projects/1?team=abc", "/projects/1/reports?team=-1"} {
+		if resp, _ := owner.get(path); resp.StatusCode != 400 {
+			t.Fatalf("%s: ожидался 400, получен %d", path, resp.StatusCode)
+		}
+	}
+	if resp, _ := owner.post("/projects/1/reports", url.Values{"team": {"abc"}}); resp.StatusCode != 400 {
+		t.Fatalf("отчёт с неверной командой: %d", resp.StatusCode)
+	}
 	resp, _ = owner.post("/projects/1/reports", q)
 	if resp.StatusCode != 200 || resp.Request.URL.Query().Get("from") != q.Get("from") || resp.Request.URL.Query().Get("team") != q.Get("team") {
 		t.Fatal("срез потерян после создания отчёта")
@@ -598,6 +615,9 @@ func TestSharedContribution(t *testing.T) {
 	}
 	shareURL := html.UnescapeString(link[1])
 	guest := e.newUser(t)
+	if resp, _ := guest.get(shareURL + "&team=abc"); resp.StatusCode != 200 {
+		t.Fatalf("фильтр команды повлиял на карточку автора: %d", resp.StatusCode)
+	}
 	resp, body := guest.get(shareURL + "&aid=999&team=999")
 	if resp.StatusCode != 200 || !strings.Contains(body, "Разработчик: Иван") || !strings.Contains(body, "только просмотр") {
 		t.Fatalf("карточка без входа: %d", resp.StatusCode)

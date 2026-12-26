@@ -11,6 +11,7 @@
 <link rel="preload" href="/static/fonts/onest-cyr.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/fonts/onest-lat.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "app.css"}}">
+{{if .Project}}<link rel="stylesheet" href="{{asset "workspace.css"}}">{{end}}
 {{block "pageHead" .}}{{end}}
 </head>
 <body>
@@ -21,19 +22,19 @@
     {{if not .Shared}}{{with .Project}}
     <nav class="tabs" aria-label="Разделы проекта">
       <span class="crumb">{{.Name}}</span>
-      <a href="{{if $.DashboardURL}}{{$.DashboardURL}}{{else}}/projects/{{.ID}}{{end}}" {{if eq $.Tab "dashboard"}}aria-current="page"{{end}}>Дашборд</a>
-      <a href="{{if $.GraphURL}}{{$.GraphURL}}{{else}}/projects/{{.ID}}/graph{{end}}" {{if eq $.Tab "graph"}}aria-current="page"{{end}}>Граф</a>
+      <a href="{{if $.DashboardURL}}{{$.DashboardURL}}{{else}}/projects/{{.ID}}{{end}}" {{if eq $.Tab "overview"}}aria-current="page"{{end}}>Обзор</a>
+      <a href="{{if $.DashboardURL}}{{$.DashboardURL}}&view=analytics{{else}}/projects/{{.ID}}?view=analytics{{end}}" {{if or (eq $.Tab "analytics") (eq $.Tab "delivery")}}aria-current="page"{{end}}>Аналитика</a>
+      <a href="{{if $.DashboardURL}}{{$.DashboardURL}}&view=team{{else}}/projects/{{.ID}}?view=team{{end}}" {{if eq $.Tab "team"}}aria-current="page"{{end}}>Команда</a>
+      <a href="{{if $.GraphURL}}{{$.GraphURL}}{{else}}/projects/{{.ID}}/graph{{end}}" {{if eq $.Tab "graph"}}aria-current="page"{{end}}>Граф PR</a>
       <a href="{{if $.BoardURL}}{{$.BoardURL}}{{else}}/projects/{{.ID}}/board{{end}}" {{if eq $.Tab "board"}}aria-current="page"{{end}}>Доска</a>
-      <a href="/projects/{{.ID}}/delivery" {{if eq $.Tab "delivery"}}aria-current="page"{{end}}>Журнал поставки</a>
       <a href="{{if $.ReportsURL}}{{$.ReportsURL}}{{else}}/projects/{{.ID}}/reports{{end}}" {{if eq $.Tab "reports"}}aria-current="page"{{end}}>Отчёты</a>
-      <a href="/projects/{{.ID}}/settings" {{if eq $.Tab "settings"}}aria-current="page"{{end}}>Настройки</a>
     </nav>
     {{else}}
     <nav class="tabs" aria-label="Разделы"><a href="/" {{if eq $.Title "Проекты"}}aria-current="page"{{end}}>Проекты</a></nav>
     {{end}}
     {{end}}
     {{if .User.ID}}<div class="user">
-      <span class="user-login" title="Вы вошли как {{.User.Login}}">{{.User.Login}}</span>
+      {{with .Project}}<a href="/projects/{{.ID}}/settings" {{if eq $.Tab "settings"}}aria-current="page"{{end}}>Настройки</a>{{else}}<span class="user-login" title="Вы вошли как {{.User.Login}}">{{.User.Login}}</span>{{end}}
       <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn btn-outline">Выйти</button></form>
     </div>{{end}}
   </div>

@@ -18,3 +18,7 @@ type Provider interface {
 	// AssignIssue назначает задачу пользователю по логину.
 	AssignIssue(ctx context.Context, iid int, login string) error
 }
+
+type ReviewerAssigner interface {
+	Assign(ctx context.Context, iid int, before, after []string) error
+}

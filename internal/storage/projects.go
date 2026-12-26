@@ -14,6 +14,7 @@ import (
 const sourceLockedSQL = `(last_synced_sha <> ''
 	OR EXISTS (SELECT 1 FROM commits WHERE project_id=projects.id)
 	OR EXISTS (SELECT 1 FROM merge_requests WHERE project_id=projects.id)
+ OR EXISTS (SELECT 1 FROM pull_cache WHERE project_id=projects.id)
 	OR EXISTS (SELECT 1 FROM issues WHERE project_id=projects.id))`
 
 const projectCols = `id, owner_id, name, repo_url, branch, provider, provider_url, provider_project_id,

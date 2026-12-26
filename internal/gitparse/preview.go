@@ -60,20 +60,7 @@ func previewText(c *object.Commit, path string) (string, string) {
 
 func FilePreview(ctx context.Context, src, dir string, allowLocal bool, sha string, f domain.FileChange) Preview {
 	out := Preview{Status: "unavailable", PreviousPath: f.PreviousPath}
-	var repo *git.Repository
-	var err error
-	if IsLocalPath(src) {
-		if !allowLocal {
-			return out
-		}
-		repo, err = Open(ctx, src, dir, "", true)
-	} else {
-		repo, err = git.PlainOpen(dir)
-	}
-	if err != nil {
-		return out
-	}
-	commit, err := repo.CommitObject(plumbing.NewHash(sha))
+	commit, err := CachedCommit(ctx, src, dir, allowLocal, sha)
 	if err != nil {
 		return out
 	}
@@ -126,4 +113,24 @@ func FilePreview(ctx context.Context, src, dir string, allowLocal bool, sha stri
 	}
 	out.Changes = changes.String()
 	return out
+}
+
+// CachedCommit читает синхронизированный снимок без fetch и без доступа к рабочим файлам.
+func CachedCommit(ctx context.Context, src, dir string, allowLocal bool, sha string) (*object.Commit, error) {
+	var repo *git.Repository
+	var err error
+	if IsLocalPath(src) {
+		repo, err = Open(ctx, src, dir, "", allowLocal)
+	} else {
+		repo, err = git.PlainOpen(dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return repo.CommitObject(plumbing.NewHash(sha))
+}
+
+func SnapshotPreview(commit *object.Commit, path string) Preview {
+	content, status := previewText(commit, path)
+	return Preview{Content: content, Status: status}
 }

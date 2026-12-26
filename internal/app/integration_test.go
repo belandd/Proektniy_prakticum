@@ -23,7 +23,8 @@ func TestRealRepository(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	a := newApp(t, false) // как в продакшене: только https, защита от SSRF
+	a := newApp(t, false)    // как в продакшене: только https, защита от SSRF
+	a.Cfg.MaxCommits = 20000 // Лимит по умолчанию в TeamPulse. У Cobra больше 1000 коммитов.
 
 	p, err := a.CreateProject(ctx, 0, ProjectInput{Name: "real", RepoURL: repoURL})
 	if err != nil {
@@ -81,6 +82,7 @@ func TestRealRepository(t *testing.T) {
 	if s.Commits == 0 || s.ActiveAuthors == 0 || s.MedianCommitSize == nil || s.FilesTracked == 0 || len(d.Snapshot.Hotspots) == 0 {
 		t.Fatalf("метрики не рассчитаны: %+v", s)
 	}
+	t.Logf("за 5 лет: %d коммитов, %d авторов, %d файлов, медиана %v строк", s.Commits, s.ActiveAuthors, s.FilesTracked, *s.MedianCommitSize)
 	for _, au := range d.Snapshot.Authors {
 		if strings.Contains(au.Name, "[bot]") {
 			t.Errorf("боты должны исключаться из метрик: %s", au.Name)

@@ -50,11 +50,34 @@ func TestGraphHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := fmt.Sprintf("/projects/%d/graph", p.ID)
-	if r, b := owner.get(path); r.StatusCode != 200 || !strings.Contains(b, `aria-current="page">Граф`) {
-		t.Fatalf("page %d %.200s", r.StatusCode, b)
+	page, markup := owner.get(path)
+	if page.StatusCode != 200 || !strings.Contains(markup, `aria-current="page">Граф PR`) {
+		t.Fatalf("page %d %.200s", page.StatusCode, markup)
+	}
+	renderer := strings.Index(markup, "/static/graph-render.js?v=")
+	if renderer < 0 || strings.Index(markup, "/static/graph.js?v=") <= renderer {
+		t.Fatal("отрисовка графа должна загружаться перед обработчиками")
 	}
 	if r, _ := other.get("/api" + path); r.StatusCode != 404 {
 		t.Fatalf("ownership %d", r.StatusCode)
+	}
+	treeURL := "/api" + path + "/tree"
+	if r, _ := other.get(treeURL); r.StatusCode != 404 {
+		t.Fatalf("tree ownership %d", r.StatusCode)
+	}
+	r, treeBody := owner.get(treeURL)
+	var tree app.RepositoryTree
+	if r.StatusCode != 200 || json.Unmarshal([]byte(treeBody), &tree) != nil || tree.Matches != 3 || strings.Join(tree.Paths, ",") != "asset.bin,large.txt,new.go" {
+		t.Fatalf("tree %d %s", r.StatusCode, treeBody)
+	}
+	r, treeBody = owner.get(treeURL + "?path=new.go&sha=" + tree.SHA)
+	var snapshot gitparse.Preview
+	if r.StatusCode != 200 || json.Unmarshal([]byte(treeBody), &snapshot) != nil || snapshot.Content != "later\n" {
+		t.Fatalf("snapshot %d %s", r.StatusCode, treeBody)
+	}
+	r, treeBody = owner.get(treeURL + "?q=E&offset=1&limit=1")
+	if r.StatusCode != 200 || json.Unmarshal([]byte(treeBody), &tree) != nil || strings.Join(tree.Paths, ",") != "large.txt" {
+		t.Fatalf("page %d %s", r.StatusCode, treeBody)
 	}
 	get := func(q string) app.Graph {
 		t.Helper()

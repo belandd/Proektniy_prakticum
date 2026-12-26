@@ -253,3 +253,47 @@ func TestInvalidNextPage(t *testing.T) {
 		})
 	}
 }
+
+func TestT1PullDetailsAndReviewers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/merge_requests"):
+			fmt.Fprint(w, `[{"iid":8,"title":"open","state":"opened","source_branch":"fix","target_branch":"main","created_at":"2026-01-01T00:00:00Z","author":{"username":"sam"}}]`)
+		case strings.HasSuffix(r.URL.Path, "/notes"):
+			fmt.Fprint(w, `[{"body":"hello","author":{"username":"alice"},"created_at":"2026-01-01T01:00:00Z"},{"type":"DiffNote","author":{"username":"alice"},"created_at":"2026-01-01T03:00:00Z"}]`)
+		case strings.HasSuffix(r.URL.Path, "/diffs"):
+			fmt.Fprint(w, `[{"new_path":"src/foo.go","diff":"+a\n-b\n"}]`)
+		case strings.HasSuffix(r.URL.Path, "/commits"):
+			fmt.Fprint(w, `[{"id":"abc"}]`)
+		case strings.HasSuffix(r.URL.Path, "/users"):
+			fmt.Fprint(w, `[{"id":4,"username":"alice","state":"active"}]`)
+		case strings.HasSuffix(r.URL.Path, "/merge_requests/8"):
+			if r.Method == "PUT" {
+				var body struct {
+					Reviewers []int `json:"reviewer_ids"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil || len(body.Reviewers) != 1 || body.Reviewers[0] != 4 {
+					t.Error("invalid reviewers")
+				}
+				fmt.Fprint(w, `{"iid":8,"reviewers":[{"username":"alice"}]}`)
+			} else {
+				fmt.Fprint(w, `{"iid":8,"reviewers":[]}`)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	c := newClient(t, srv, "mock")
+	items, err := c.FetchMergeRequests(t.Context(), time.Time{})
+	if err != nil || len(items) != 1 {
+		t.Fatal(err)
+	}
+	d := items[0].Details
+	if !d.FilesOK || d.Source != "fix" || len(d.Changes) != 1 || d.Changes[0].Additions != 1 || len(d.Events) != 1 || d.Events[0].At.Hour() != 3 {
+		t.Fatalf("%+v", d)
+	}
+	if err = c.Assign(t.Context(), 8, nil, []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+}
