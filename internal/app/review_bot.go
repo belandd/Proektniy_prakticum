@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,27 +20,23 @@ import (
 
 var botName = regexp.MustCompile(`^@?[a-zA-Z0-9_]{1,32}$`)
 
-func botReady() bool {
-	return os.Getenv("TELEGRAM_BOT_TOKEN") != "" && botName.MatchString(os.Getenv("TELEGRAM_BOT_USERNAME"))
-}
-
 var telegramClient = http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-func telegram(ctx context.Context, method string, input, out any) bool {
-	ok, _ := telegramRequest(ctx, method, input, out)
+func (b botClient) call(ctx context.Context, method string, input, out any) bool {
+	ok, _ := b.request(ctx, method, input, out)
 	return ok
 }
 
 // Never return transport errors: the Bot API embeds credentials in the URL.
-func telegramRequest(ctx context.Context, method string, input, out any) (bool, time.Duration) {
-	if !botReady() {
+func (b botClient) request(ctx context.Context, method string, input, out any) (bool, time.Duration) {
+	if b.token == "" {
 		return false, 0
 	}
 	body, e := json.Marshal(input)
 	if e != nil {
 		return false, 0
 	}
-	req, e := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+os.Getenv("TELEGRAM_BOT_TOKEN")+"/"+method, bytes.NewReader(body))
+	req, e := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+b.token+"/"+method, bytes.NewReader(body))
 	if e != nil {
 		return false, 0
 	}
@@ -71,13 +66,13 @@ func telegramRequest(ctx context.Context, method string, input, out any) (bool, 
 func digest(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
 func (s *flowState) link(id int64, k string, now time.Time) (string, error) {
 	d := s.Members[k]
-	if d == nil || d.Status == "fired" || !botReady() {
+	if d == nil || d.Status == "fired" || !s.bot().ready() {
 		return "", invalid("сохраните профиль и настройте бота")
 	}
 	raw := fmt.Sprintf("%d_%s", id, rand.Text())
 	d.Token = digest(raw)
 	d.Expires = now.Add(15 * time.Minute)
-	return "https://t.me/" + strings.TrimPrefix(os.Getenv("TELEGRAM_BOT_USERNAME"), "@") + "?start=" + raw, nil
+	return "https://t.me/" + s.bot().name + "?start=" + raw, nil
 }
 func (s *flowState) bind(raw string, chat, user int64, now time.Time) bool {
 	if chat <= 0 || user != chat {
@@ -168,7 +163,7 @@ func (s *flowState) enqueue(x *Cycle, kind string, now time.Time) {
 		if !push(x.Login, kind) {
 			return
 		}
-		if d := s.Members[x.Login]; d == nil || d.Chat == 0 || !botReady() {
+		if d := s.Members[x.Login]; d == nil || d.Chat == 0 || !s.bot().ready() {
 			x.Delivery = "Telegram не подключён"
 			x.Technical = true
 		} else {
@@ -217,7 +212,7 @@ func (j *notice) valid(x *Cycle) bool {
 func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) error {
 	s := f.state
 	now := f.now
-	if !s.Policy.Telegram || !botReady() || s.BotRetryAt.After(now) {
+	if !s.Policy.Telegram || !s.bot().ready() || s.BotRetryAt.After(now) {
 		return nil
 	}
 	dirty := false
@@ -267,12 +262,18 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 			c := x.Terms
 			remaining := s.remaining(x.Login, now, c)
 			msg += fmt.Sprintf("\n%s\nСрок %d ч · до %s\nОсталось %.1f ч · продлений %d из %d по %d ч", x.Comment, c.Hours, x.Due.In(c.location()).Format("02.01.2006 15:04 MST"), max(0, x.Due.Sub(now).Hours()), remaining, c.Monthly, c.Extra)
+			if remaining == 0 {
+				msg += "\nЛимит продлений на этот месяц исчерпан."
+			}
+			if len(x.Extensions) >= c.PerPR {
+				msg += "\nДля этого PR продлений больше нет."
+			}
 			if now.Before(x.Due) && remaining > 0 && len(x.Extensions) < c.PerPR {
 				buttons = append(buttons, []map[string]string{{"text": fmt.Sprintf("Продлить на %d ч", c.Extra), "callback_data": fmt.Sprintf("%d:%d:%d", id, x.ID, x.Due.UnixNano())}})
 			}
 			buttons = append(buttons, []map[string]string{{"text": "Мои ревью", "callback_data": "reviews"}})
 		}
-		ok, retryAfter := telegramRequest(ctx, "sendMessage", map[string]any{"chat_id": d.Chat, "text": msg, "reply_markup": map[string]any{"inline_keyboard": buttons}}, nil)
+		ok, retryAfter := s.bot().request(ctx, "sendMessage", map[string]any{"chat_id": d.Chat, "text": msg, "reply_markup": map[string]any{"inline_keyboard": buttons}}, nil)
 		j.Attempts++
 		j.Done = ok || j.Attempts >= 6
 		status := "Отправлено"
@@ -312,12 +313,15 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 }
 
 type tgPerson struct {
-	ID   int64
-	Type string
+	Username string
+	ID       int64
+	Type     string
 }
 type tgMessage struct {
-	From, Chat tgPerson
-	Text       string
+	sourceToken string
+	dedicated   bool
+	From, Chat  tgPerson
+	Text        string
 }
 type tgUpdate struct {
 	Update_ID      int64
@@ -331,13 +335,13 @@ type tgUpdate struct {
 
 const replyQueued = "__queued__"
 
-func (a *App) pollTelegram(ctx context.Context, projects []domain.Project) error {
-	cursor, e := a.Store.BotCursor(ctx)
+func (a *App) pollInbox(ctx context.Context, projects []domain.Project, bot botClient, key int64) error {
+	cursor, e := a.Store.InboxCursor(ctx, key)
 	if e != nil {
 		return e
 	}
 	var updates []tgUpdate
-	if !telegram(ctx, "getUpdates", map[string]any{"offset": cursor, "limit": 30, "allowed_updates": []string{"message", "callback_query"}}, &updates) {
+	if !bot.call(ctx, "getUpdates", map[string]any{"offset": cursor, "limit": 30, "allowed_updates": []string{"message", "callback_query"}}, &updates) {
 		return fmt.Errorf("Telegram getUpdates недоступен")
 	}
 	for _, u := range updates {
@@ -346,9 +350,11 @@ func (a *App) pollTelegram(ctx context.Context, projects []domain.Project) error
 			m = cb.Message
 			m.From = cb.From
 			m.Text = "/reviews"
-			telegram(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": cb.ID}, nil)
+			bot.call(ctx, "answerCallbackQuery", map[string]string{"callback_query_id": cb.ID}, nil)
 		}
 		if m.Chat.Type == "private" && m.From.ID == m.Chat.ID && m.Chat.ID > 0 {
+			m.sourceToken = bot.token
+			m.dedicated = len(projects) == 1
 			reply := ""
 			matched := false
 			for _, p := range projects {
@@ -369,13 +375,13 @@ func (a *App) pollTelegram(ctx context.Context, projects []domain.Project) error
 			}
 			for runes := []rune(reply); len(runes) > 0; {
 				n := min(3500, len(runes))
-				if !telegram(ctx, "sendMessage", map[string]any{"chat_id": m.Chat.ID, "text": string(runes[:n])}, nil) {
+				if !bot.call(ctx, "sendMessage", map[string]any{"chat_id": m.Chat.ID, "text": string(runes[:n])}, nil) {
 					break
 				}
 				runes = runes[n:]
 			}
 		}
-		if e = a.Store.AdvanceBot(ctx, u.Update_ID+1); e != nil {
+		if e = a.Store.AdvanceInbox(ctx, key, u.Update_ID+1); e != nil {
 			return e
 		}
 	}
@@ -387,7 +393,7 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 	}
 	cmd, raw, _ := strings.Cut(strings.TrimSpace(m.Text), " ")
 	var id, n, stamp int64
-	if cmd == "/start" && !strings.HasPrefix(raw, strconv.FormatInt(p.ID, 10)+"_") {
+	if cmd == "/start" && raw != "" && !strings.HasPrefix(raw, strconv.FormatInt(p.ID, 10)+"_") {
 		return "", nil
 	}
 	extend := callback != "" && callback != "reviews"
@@ -405,9 +411,20 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 	if write {
 		defer a.Store.ReleaseFlow(p.ID, v)
 	}
+	s.client, e = a.projectClient(s.ProjectBot)
+	if e != nil {
+		return "", e
+	}
+	if m.sourceToken != "" && s.bot().token != m.sourceToken {
+		return "", nil
+	}
 	now := time.Now().UTC()
 	if cmd == "/start" {
-		if !s.bind(raw, m.Chat.ID, m.From.ID, now) {
+		if raw == "" {
+			if !m.dedicated || s.ProjectBot == nil || !s.register(m, now) {
+				return "", nil
+			}
+		} else if !s.bind(raw, m.Chat.ID, m.From.ID, now) {
 			return "", nil
 		}
 		return "Telegram подключён. /reviews · /limits · /stats · /help", a.Store.SaveFlow(ctx, p.ID, v, s, nil)
@@ -427,6 +444,15 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 				return "Назначение не найдено", nil
 			}
 			x := s.Cycles[n-1]
+			if x.Login != k || !x.active() || s.waitingForSync(x.IID) {
+				return "Продление недоступно", nil
+			}
+			if s.remaining(k, now, x.Terms) == 0 {
+				return "Лимит продлений на этот месяц исчерпан.", nil
+			}
+			if len(x.Extensions) >= x.Terms.PerPR {
+				return "Для этого PR продлений больше нет.", nil
+			}
 			if err := s.extend(x, k, now, time.Unix(0, stamp)); err != nil {
 				return "Продление недоступно или уже применено", nil
 			}
@@ -446,7 +472,7 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 				if x.done() {
 					done++
 				}
-				if x.active() {
+				if x.active() && s.Hidden[x.IID].IsZero() {
 					active++
 					if s.waitingForSync(x.IID) || x.AwaitingDetails {
 						fmt.Fprintf(&list, "#%d · загружается история\n", x.IID)
@@ -472,7 +498,11 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 		case "/reviews":
 			return fmt.Sprintf("Активных %d\n%s", active, list.String()), nil
 		case "/limits":
-			return fmt.Sprintf("Продлений осталось %d из %d", s.remaining(k, now, s.Policy), s.Policy.Monthly), nil
+			remaining := s.remaining(k, now, s.Policy)
+			if remaining == 0 {
+				return "Лимит продлений на этот месяц исчерпан.", nil
+			}
+			return fmt.Sprintf("Продлений осталось %d из %d", remaining, s.Policy.Monthly), nil
 		case "/stats":
 			return fmt.Sprintf("Активных %d · выполнено %d · просрочено %d", active, done, late), nil
 		default:

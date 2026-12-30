@@ -30,6 +30,22 @@ func TestReviewUI(t *testing.T) {
 	if err := e.app.Store.SavePulls(t.Context(), p.ID, []*domain.Pull{pr, pr2, pr3, pr4}, domain.PullCache{Access: map[string]int64{"alex": 1, "sasha": 2}}); err != nil {
 		t.Fatal(err)
 	}
+	// A synced public repository can rank people without publishing requests.
+	public := domain.Project{Name: "Preview", OwnerID: u.ID, RepoURL: "https://github.com/example/review"}
+	if err := e.app.Store.CreateProject(t.Context(), &public); err != nil {
+		t.Fatal(err)
+	}
+	var commits []domain.Commit
+	for _, login := range []string{"alex", "sasha", "ivan", "anna", "mark", "nina"} {
+		commits = append(commits, domain.Commit{SHA: login, AuthorName: login, AuthorEmail: login + "@users.noreply.github.com", AuthoredAt: now.Add(-48 * time.Hour)})
+		pr.History[login] = &domain.Experience{Files: 1, Last: now}
+	}
+	if err := e.app.Store.SaveCommits(t.Context(), public.ID, commits); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.app.Store.SavePulls(t.Context(), public.ID, []*domain.Pull{pr}, domain.PullCache{GitHub: true}); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.CommandContext(t.Context(), "node", "testdata/review_ui.cjs", e.srv.URL)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("DOM test: %v\n%s", err, out)

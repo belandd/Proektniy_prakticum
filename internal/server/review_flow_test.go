@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,16 @@ func TestReviewPermissionsOverHTTP(t *testing.T) {
 	if err = e.app.Store.SavePulls(ctx, p.ID, []*domain.Pull{pr}, domain.PullCache{}); err != nil {
 		t.Fatal(err)
 	}
+	settings := fmt.Sprintf("/projects/%d/settings", p.ID)
+	if resp, body := owner.get(settings); resp.StatusCode != 200 || !strings.Contains(body, "BotFather") || strings.Contains(body, "not-public-test-token") {
+		t.Fatal("settings missing or leaked token")
+	}
+	if resp, body := owner.post(settings+"/telegram", url.Values{"bot_token": {"test-invalid-private-token"}}); resp.StatusCode != 400 || strings.Contains(body, "test-invalid-private-token") {
+		t.Fatal("bad token reflected or accepted", resp.StatusCode)
+	}
+	if resp, _ := dev.post(settings+"/telegram", url.Values{"disconnect": {"yes"}}); resp.StatusCode != 404 {
+		t.Fatal("non-owner bot configuration", resp.StatusCode)
+	}
 	path := fmt.Sprintf("/projects/%d/reviews", p.ID)
 	call := func(u *user, csrf, body string, want int) string {
 		t.Helper()
@@ -112,6 +123,12 @@ func TestReviewPermissionsOverHTTP(t *testing.T) {
 		t.Fatal("access to owner graph")
 	}
 	call(lead, lead.csrf, `{"Action":"member","Member":{"Login":"stranger","Name":"Other","Status":"away"}}`, 400)
+	call(lead, lead.csrf, `{"Action":"hide","IID":4}`, 404)
+	call(owner, owner.csrf, `{"Action":"hide","IID":4}`, 200)
+	if data := call(lead, lead.csrf, `{"Tab":"hidden","View":"list"}`, 200); strings.Contains(data, "Scoped PR") {
+		t.Fatal("hidden PR leaked")
+	}
+	call(owner, owner.csrf, `{"Action":"restore","IID":4}`, 200)
 	call(lead, lead.csrf, `{"Action":"assign","IID":4,"Login":"stranger"}`, 404)
 	call(dev, dev.csrf, `{"Action":"assign","IID":4,"Login":"alex"}`, 404)
 	call(lead, lead.csrf, `{"Action":"member","Member":{"Login":"alex","Name":"Replace","Team":"UI","Role":"developer","MaxReviews":96}}`, 200)

@@ -131,7 +131,11 @@
   list.setAttribute("aria-live", "polite");
   const key = "reviews:" + url;
   const tabKey = (tab) =>
-    tab === "draft" ? "queue" : tab === "archive" ? "done" : tab;
+    tab === "draft" || tab === "hidden"
+      ? "queue"
+      : tab === "archive"
+        ? "done"
+        : tab;
   // Only read known filters. Never allow storage to supply actions or identities.
   function restore(tab) {
     try {
@@ -139,7 +143,8 @@
       if (!Object.hasOwn(tabs, tab)) tab = "queue";
       const saved = JSON.parse(localStorage.getItem(key + ":" + tab) || "{}");
       const next = { Tab: tab };
-      if (tabKey(saved.Tab) === tab) next.Tab = saved.Tab;
+      if (saved.Tab !== "hidden" && tabKey(saved.Tab) === tab)
+        next.Tab = saved.Tab;
       for (const name of [
         "Search",
         "Author",
@@ -211,7 +216,8 @@
     editing = false;
     try {
       localStorage.setItem(key + ":tab", tabKey(q.Tab));
-      localStorage.setItem(key + ":" + tabKey(q.Tab), JSON.stringify(q));
+      if (q.Tab !== "hidden")
+        localStorage.setItem(key + ":" + tabKey(q.Tab), JSON.stringify(q));
     } catch {}
     if (!board) {
       list.replaceChildren();
@@ -224,6 +230,10 @@
       board = b;
       admin = b.Role === "admin";
       dev = b.Role === "developer";
+      if (!admin && q.Tab === "hidden") {
+        q = { Tab: dev ? "active" : "queue" };
+        return load();
+      }
       if (dev && !["active", "done"].includes(q.Tab)) {
         q = { Tab: "active" };
         return load();
@@ -232,7 +242,12 @@
         q.Page = 0;
         return load();
       }
+      const restoreScope = filters.querySelector(".flow-scope-trigger:focus");
       render();
+      if (restoreScope)
+        filters
+          .querySelector(".flow-scope-trigger")
+          ?.focus({ preventScroll: true });
     } catch (e) {
       if (id !== seq) return;
       list.replaceChildren();
@@ -328,6 +343,7 @@
           active: "Нет активных назначений",
           done: "Завершённых проверок пока нет",
           draft: "Нет черновиков",
+          hidden: "Нет скрытых PR",
           archive: "Архив пуст",
         }[mode],
       );
@@ -335,14 +351,16 @@
         empty,
         hasFilters()
           ? "Измените поиск или сбросьте фильтры."
-          : mode === "queue" && admin
-            ? "Обновите PR, чтобы загрузить изменения из репозитория."
-            : "Новые записи появятся после синхронизации.",
+          : mode === "hidden"
+            ? "Здесь появятся PR, которые вы уберёте из списка."
+            : mode === "queue" && admin
+              ? "Обновите PR, чтобы загрузить изменения из репозитория."
+              : "Новые записи появятся после синхронизации.",
       );
       if (hasFilters()) button(empty, "Сбросить фильтры", resetFilters);
       return;
     }
-    const queue = mode === "queue";
+    const queue = mode === "queue" || mode === "hidden";
     list.classList.toggle("flow-queue", queue);
     const heading = div(list, "pr-row flow-columns");
     el(heading, "span", "Pull Request");
@@ -371,6 +389,7 @@
         ).title = dirs.join(", ");
       if (mode === "queue")
         small(info, "Ожидает " + duration(Date.now() - Date.parse(r.Created)));
+      if (mode === "hidden") small(info, "Скрыт " + date(r.HiddenAt));
       const stats = div(row, "flow-info");
       if (s.Label !== "?") {
         el(stats, "span", s.Label + " · " + s.Units + " ед.", "pr-tag").title =
@@ -406,7 +425,13 @@
       const bar = div(row, "flow-row-actions");
       const chooseReady = mode === "queue" && !r.Confirming && !r.NeedsSync;
       if (chooseReady) reviewerPicker(bar, r);
-      button(bar, "Подробнее", () => detail(r), "pr-text");
+      const links = div(bar, "pr-flex flow-row-links");
+      button(links, "Подробнее", () => detail(r), "pr-text");
+      if (admin && !r.Confirming) {
+        if (mode === "hidden")
+          button(links, "Восстановить", () => visibility(r, true), "pr-text");
+        else button(links, "Скрыть", () => confirmHide(r), "pr-text flow-hide");
+      }
       if (admin && b.GitHub && (r.NeedsSync || r.Confirming))
         button(bar, "Обновить #" + r.IID, () => sync(r.IID), "pr-text");
     }
@@ -432,6 +457,95 @@
     expanded = false;
     return load();
   }
+  function scopeMenu(line, draft, label, choices) {
+    const wrap = div(line, "flow-scope");
+    const trigger = el(wrap, "button", null, "flow-scope-trigger");
+    trigger.type = "button";
+    trigger.setAttribute("aria-haspopup", "menu");
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.setAttribute("aria-controls", "flow-scope-options");
+    const menu = div(wrap, "flow-scope-options");
+    menu.id = "flow-scope-options";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", label);
+    menu.hidden = true;
+    function closeMenu(focus) {
+      menu.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      if (focus) trigger.focus();
+    }
+    const options = choices.map(([value, text, count]) => {
+      const selected = draft.Tab === value;
+      const option = el(menu, "button", text);
+      option.type = "button";
+      option.tabIndex = -1;
+      option.setAttribute("role", "menuitemradio");
+      option.setAttribute("aria-checked", selected);
+      if (count != null) el(option, "span", count, "flow-scope-count");
+      if (selected) {
+        trigger.textContent = text;
+        if (count != null) el(trigger, "span", count, "flow-scope-count");
+        trigger.setAttribute(
+          "aria-label",
+          label + " · " + text + (count == null ? "" : " · " + count),
+        );
+      }
+      option.onclick = () => {
+        closeMenu(true);
+        if (selected) return;
+        draft.Tab = value;
+        filters.requestSubmit();
+      };
+      return option;
+    });
+    function show(index) {
+      menu.hidden = false;
+      trigger.setAttribute("aria-expanded", "true");
+      options[index].focus({ preventScroll: true });
+    }
+    trigger.onclick = () => {
+      if (!menu.hidden) return closeMenu(true);
+      show(choices.findIndex(([value]) => draft.Tab === value));
+    };
+    wrap.onkeydown = (event) => {
+      const index = options.indexOf(event.target);
+      const last = options.length - 1;
+      switch (event.key) {
+        case "ArrowDown":
+          show(index === last ? 0 : index + 1);
+          break;
+        case "ArrowUp":
+          show(index <= 0 ? last : index - 1);
+          break;
+        case "Home":
+          show(0);
+          break;
+        case "End":
+          show(last);
+          break;
+        case "Escape":
+          closeMenu(true);
+          break;
+        default:
+          return;
+      }
+      event.preventDefault();
+    };
+    wrap.addEventListener("focusout", (event) => {
+      if (!wrap.contains(event.relatedTarget)) closeMenu(false);
+    });
+    // Safari may move focus to the page on mouse-down before a button click.
+    wrap.onmousedown = (event) => event.preventDefault();
+  }
+  document.addEventListener("click", (event) => {
+    const wrap = filters.querySelector(".flow-scope");
+    if (
+      wrap &&
+      !wrap.contains(event.target) &&
+      wrap.contains(document.activeElement)
+    )
+      document.activeElement.blur();
+  });
   function renderFilters(mode) {
     const form = filters;
     const draft = { ...q };
@@ -440,15 +554,16 @@
     search.placeholder = "Номер или название PR";
     search.setAttribute("aria-label", search.placeholder);
     if (!dev && tabKey(mode) === "queue")
-      field(line, "", draft, "Tab", "", {
-        queue: "Готовы к ревью",
-        draft: "Черновики · " + (board.Counts.draft || 0),
-      }).setAttribute("aria-label", "Готовность");
+      scopeMenu(line, draft, "Готовность", [
+        ["queue", "Готовы к ревью"],
+        ["draft", "Черновики", board.Counts.draft || 0],
+        ...(admin ? [["hidden", "Скрытые", board.Counts.hidden || 0]] : []),
+      ]);
     if (!dev && tabKey(mode) === "done")
-      field(line, "", draft, "Tab", "", {
-        done: "С ревью",
-        archive: "Архив без ревью · " + (board.Counts.archive || 0),
-      }).setAttribute("aria-label", "История");
+      scopeMenu(line, draft, "История", [
+        ["done", "С ревью"],
+        ["archive", "Архив без ревью", board.Counts.archive || 0],
+      ]);
     const fields = div(form, "flow-fields");
     const total = Object.keys(q).filter(
       (k) => !["Tab", "Page", "Search"].includes(k) && q[k],
@@ -518,8 +633,6 @@
       q = { ...draft, Page: 0 };
       load();
     };
-    const scope = line.querySelector("select");
-    if (scope) scope.onchange = () => form.requestSubmit();
   }
   function cycle(p, x) {
     el(
@@ -575,6 +688,31 @@
     n.textContent = (t <= 0 ? "Просрочено на " : "Осталось ") + duration(t);
   }
   setInterval(() => root.querySelectorAll("[data-due]").forEach(timer), 15000);
+  async function visibility(row, restore) {
+    await mutate({ Action: restore ? "restore" : "hide", IID: row.IID });
+    const legacy = document.querySelector("#pr-legacy");
+    if (legacy?.open) legacy.open = false;
+  }
+  function confirmHide(row) {
+    const p = open("Скрыть PR #" + row.IID + "?");
+    el(p, "strong", row.Title);
+    el(
+      p,
+      "p",
+      "PR исчезнет из списка для всей команды и останется скрытым после синхронизации. В репозитории ничего не изменится.",
+    );
+    if (row.Tab === "active")
+      el(
+        p,
+        "p",
+        "TeamPulse приостановит напоминания и перестанет учитывать активное ревью в нагрузке.",
+        "flow-warning",
+      );
+    small(p, "Вернуть PR можно в разделе «Действующие» → «Скрытые».");
+    const bar = div(p);
+    button(bar, "Отмена", () => modal.close());
+    primary(bar, "Скрыть PR", () => visibility(row, false));
+  }
   async function detail(row) {
     const b = await api({ View: "list", Tab: row.Tab, IID: row.IID }),
       r = b.Rows?.[0];
@@ -612,7 +750,11 @@
           team +
           " в GitHub. Персональный дедлайн не установлен.",
       );
-    for (let x of r.Cycles || []) {
+    if (r.Tab === "hidden") {
+      small(p, "Скрыт " + date(r.HiddenAt));
+      primary(p, "Восстановить", () => visibility(r, true));
+    }
+    for (let x of r.Tab === "hidden" ? [] : r.Cycles || []) {
       let part = box(p);
       cycle(part, x);
       if (!x.UnknownStart && !x.AwaitingDetails)
@@ -780,6 +922,20 @@
   function choose(p, r, b, old, override) {
     const cfg = b.Policy,
       form = { Hours: cfg.Hours, Comment: "", Search: "" };
+    let showAll = false;
+    const switcher = div(p, "flow-choice-tabs");
+    switcher.hidden = override;
+    switcher.setAttribute("role", "group");
+    switcher.setAttribute("aria-label", "Подбор проверяющего");
+    const recommended = el(switcher, "button", "Рекомендуемые");
+    const everyone = el(switcher, "button", "Все подходящие");
+    for (const tab of [recommended, everyone]) {
+      tab.type = "button";
+      tab.onclick = () => {
+        showAll = tab === everyone;
+        draw();
+      };
+    }
     const search = field(p, "", form, "Search", "search");
     search.placeholder = "Имя или GitHub";
     search.setAttribute("aria-label", "Имя или GitHub");
@@ -847,7 +1003,11 @@
         (c.Login + " " + b.People[c.Login].Name)
           .toLowerCase()
           .includes(form.Search.trim().replace(/^@/, "").toLowerCase());
-      const candidates = available.filter(match);
+      recommended.setAttribute("aria-pressed", !showAll);
+      everyone.setAttribute("aria-pressed", showAll);
+      const matched = available.filter(match);
+      const candidates =
+        showAll || override ? matched : matched.slice(0, cfg.Top);
       search.parentElement.hidden = available.length <= 5 && !form.Search;
       if (!candidates.length) {
         const reasons = [
@@ -868,6 +1028,13 @@
         );
       }
       for (const c of candidates) addCandidate(items, c);
+      if (candidates.some((c) => c.PreviewOnly))
+        small(
+          items,
+          b.Publish
+            ? "Подбор по опыту и нагрузке. Для назначения обновите список участников GitHub."
+            : "Подбор по опыту и нагрузке. Для назначения подключите токен GitHub и обновите PR.",
+        ).className = "flow-preview";
     }
     function addCandidate(container, c) {
       const w = b.People[c.Login],
@@ -875,16 +1042,26 @@
       option.name = "reviewer";
       const header = el(option, "summary", null, "flow-person");
       avatar(header, c.Login, w.Name);
-      const name = el(header, "span", w.Name || "@" + c.Login);
+      const name = el(
+        header,
+        "span",
+        w.Name && w.Name !== c.Login ? w.Name : "@" + c.Login,
+      );
       small(
         name,
-        (w.Name ? "@" + c.Login + " · " : "") +
-          "нагрузка " +
+        (w.Name && w.Name !== c.Login ? "@" + c.Login + " · " : "") +
+          "свободно " +
+          Math.max(0, w.Count - w.Active) +
+          " из " +
+          w.Count +
+          " · нагрузка " +
           w.Load +
           "/" +
           w.Limit,
       );
-      el(header, "b", Math.round(c.Score) + "/100");
+      const score = el(header, "b", Math.round(c.Score) + "/100");
+      score.title = "Рейтинг рекомендации";
+      if (c.Previous) small(name, "Предыдущий проверяющий");
       const part = div(option, "flow-reasons");
       const explanation = el(part, "details");
       el(explanation, "summary", "Почему рекомендован");
@@ -951,6 +1128,7 @@
           date(b.PlannedDue),
       );
       if (c.Reason) el(part, "p", c.Reason, "pr-tag late");
+      if (c.PreviewOnly) return;
       if (c.Full)
         field(part, "Причина превышения лимита", {}, "Reason").required = true;
       primary(
@@ -1621,6 +1799,16 @@
         " · синхронизация " +
         date(board.Updated),
     );
+    if (admin) {
+      const botSettings = el(
+        p,
+        "a",
+        board.Bot ? "Настройки Telegram-бота" : "Подключить Telegram-бота",
+      );
+      botSettings.href = url
+        .replace("/api", "")
+        .replace(/\/reviews$/, "/settings#telegram");
+    }
     if (data.GitHub) {
       small(
         p,

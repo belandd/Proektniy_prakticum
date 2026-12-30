@@ -278,7 +278,7 @@ type Choice struct {
 	Login, Reason                 string
 	Skill, Score, After, Relative float64
 	Files, Modules, Reviews       int
-	Full, Previous                bool
+	Full, Previous, PreviewOnly   bool
 	Parts                         [6]float64
 }
 
@@ -347,6 +347,9 @@ func (f *flowBoard) rank(row *FlowRow, end time.Time) []Choice {
 		if c.Penalize {
 			x.Score /= 1 + .25*float64(w.Violations)
 		}
+		// Missing collaborator data permits a workload preview only. An
+		// authoritative list excluding the account still rules it out.
+		x.PreviewOnly = f.github && (!f.Publish || f.meta.Access == nil)
 		switch {
 		case row.Confirming || f.state.confirming(k):
 			x.Reason = "Ожидается сверка назначения с GitHub"
@@ -358,7 +361,7 @@ func (f *flowBoard) rank(row *FlowRow, end time.Time) []Choice {
 			x.Reason = "Сервисный аккаунт"
 		case d != nil && d.unavailable(f.now, end, c):
 			x.Reason = "Недоступен в срок проверки"
-		case f.github && (!f.Publish || f.meta.Access[k] == 0 || d != nil && d.GitID != 0 && d.GitID != f.meta.Access[k]):
+		case f.github && f.meta.Access != nil && (f.meta.Access[k] == 0 || d != nil && d.GitID != 0 && d.GitID != f.meta.Access[k]):
 			x.Reason = "Не подтверждён доступ GitHub"
 		case c.ExcludeLate && w.Violations > 0:
 			x.Reason = "Есть просрочки"

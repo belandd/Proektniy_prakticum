@@ -14,7 +14,7 @@ import (
 // Опрос Telegram и расчёт сроков не ждут долгой загрузки списка PR.
 func (a *App) StartReviews(ctx context.Context) {
 	a.wg.Go(func() {
-		if botReady() {
+		if defaultBot().ready() {
 			if err := a.Store.WakeReviewNotices(ctx); err != nil {
 				a.Log.Warn("review notifications", "err", err)
 			}
@@ -22,26 +22,24 @@ func (a *App) StartReviews(ctx context.Context) {
 		a.runReviewLoop(ctx, 10*time.Second, a.reviewTick)
 	})
 	a.wg.Go(func() { a.runReviewLoop(ctx, 10*time.Second, a.syncReviewProject) })
-	if botReady() {
-		a.wg.Go(func() {
-			ticker := time.NewTicker(4 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-ticker.C:
-					ps, e := a.Store.ListProjects(ctx)
-					if e == nil {
-						e = a.pollTelegram(ctx, ps)
-					}
-					if e != nil && !errors.Is(e, domain.ErrSyncActive) {
-						a.Log.Warn("review bot", "err", e)
-					}
+	a.wg.Go(func() {
+		ticker := time.NewTicker(4 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				ps, e := a.Store.ListProjects(ctx)
+				if e == nil {
+					e = a.pollTelegram(ctx, ps)
+				}
+				if e != nil && !errors.Is(e, domain.ErrSyncActive) {
+					a.Log.Warn("review bot", "err", e)
 				}
 			}
-		})
-	}
+		}
+	})
 }
 
 func (a *App) runReviewLoop(ctx context.Context, interval time.Duration, process func(context.Context, domain.Project) error) {
@@ -141,7 +139,7 @@ func (s *flowState) nextRun(now time.Time) time.Time {
 			earlier(rem)
 		}
 	}
-	if botReady() && s.Policy.Telegram {
+	if s.bot().ready() && s.Policy.Telegram {
 		for _, j := range s.Jobs {
 			if j.Done || s.waitingForSync(s.Cycles[j.Cycle-1].IID) {
 				continue
@@ -201,7 +199,7 @@ func (a *App) reviewTick(ctx context.Context, p domain.Project) error {
 			return e
 		}
 	}
-	if botReady() {
+	if s.bot().ready() {
 		if e = f.deliver(ctx, p.ID, save); e != nil {
 			return e
 		}

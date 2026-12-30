@@ -121,6 +121,9 @@ func (f *flowBoard) assign(ctx context.Context, p domain.Project, gh provider.Gi
 		allowed := false
 		for _, c := range f.rank(r, due) {
 			if c.Login == q.Login {
+				if c.PreviewOnly {
+					return nil, invalid("для назначения подтвердите доступ GitHub и обновите PR")
+				}
 				if c.Reason != "" && !(c.Full && f.Role == "admin" && strings.TrimSpace(q.Reason) != "") {
 					return nil, invalid("%s", c.Reason)
 				}

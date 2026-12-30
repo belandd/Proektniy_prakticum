@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const base = process.argv[2];
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 
-async function run() {
+async function run(preview = false) {
   const login = await fetch(base + "/login", {
     method: "POST",
     redirect: "manual",
@@ -22,7 +22,7 @@ async function run() {
     assert.equal(target.origin, base);
     return fetch(target, { ...opts, headers: { ...opts.headers, cookie } });
   };
-  const page = await req("/projects/1/graph");
+  const page = await req(preview ? "/projects/2/graph" : "/projects/1/graph");
   assert.equal(page.status, 200);
   const dom = new JSDOM(await page.text(), {
     url: page.url,
@@ -80,10 +80,77 @@ async function run() {
     d.querySelector("#reviews > nav button:nth-child(2)").click();
     assert.equal(d.querySelector("#pr-board").hidden, false);
     await wait(() => list().includes("#32"));
+    if (preview) {
+      await click("Назначить проверяющего");
+      const menu = root.querySelector(".flow-menu");
+      const choices = () => menu.querySelectorAll(".flow-choice");
+      assert.equal(choices().length, 3);
+      assert.match(menu.textContent, /свободно 3 из 3/);
+      assert.match(menu.textContent, /подключите токен GitHub/);
+      assert.equal(menu.querySelector(".flow-choice button"), null);
+      await click("Все подходящие", menu);
+      assert.equal(choices().length, 6);
+      const find = menu.querySelector("input[type=search]");
+      input(find, "@anna");
+      assert.equal(choices().length, 1);
+      assert.match(choices()[0].textContent, /anna/);
+      input(find, "");
+      await click("Рекомендуемые", menu);
+      assert.equal(choices().length, 3);
+      return;
+    }
     assert.ok(list().indexOf("#32") < list().indexOf("#33"));
     assert.doesNotMatch(list(), /Рекомендации/);
     assert.equal(root.querySelector(".flow-queue article").children.length, 3);
     assert.ok(!list().includes("#34"));
+    const scope = () => root.querySelector(".flow-scope-trigger");
+    const menuItems = () =>
+      root.querySelectorAll(".flow-scope [role=menuitemradio]");
+    const key = (key) =>
+      d.activeElement.dispatchEvent(
+        new w.KeyboardEvent("keydown", { key, bubbles: true }),
+      );
+    scope().click();
+    assert.equal(scope().getAttribute("aria-expanded"), "true");
+    assert.equal(menuItems()[0].getAttribute("aria-checked"), "true");
+    assert.equal(
+      menuItems()[1].querySelector(".flow-scope-count").textContent,
+      "1",
+    );
+    key("ArrowDown");
+    assert.equal(d.activeElement, menuItems()[1]);
+    key("Escape");
+    assert.equal(d.activeElement, scope());
+    assert.equal(scope().getAttribute("aria-expanded"), "false");
+    scope().click();
+    d.body.click();
+    assert.equal(scope().getAttribute("aria-expanded"), "false");
+    scope().click();
+    menuItems()[1].click();
+    await wait(() => list().includes("#34"));
+    assert.match(scope().textContent, /Черновики/);
+    assert.equal(d.activeElement, scope());
+    scope().click();
+    menuItems()[0].click();
+    await wait(() => list().includes("#32"));
+    await click("Скрыть");
+    await click("Отмена");
+    assert.match(list(), /#32/);
+    await click("Скрыть");
+    await click("Скрыть PR");
+    assert.doesNotMatch(list(), /#32/);
+    assert.match(list(), /#33/);
+    scope().click();
+    assert.match(menuItems()[2].textContent, /Скрытые1/);
+    menuItems()[2].click();
+    await wait(() => list().includes("Восстановить"));
+    assert.match(list(), /#32/);
+    assert.doesNotMatch(list(), /#33/);
+    await click("Восстановить");
+    assert.match(list(), /Нет скрытых PR/);
+    scope().click();
+    menuItems()[0].click();
+    await wait(() => list().includes("#32"));
     const search = root.querySelector("input[type=search]");
     input(search, "#33");
     search.form.requestSubmit();
@@ -190,7 +257,9 @@ async function run() {
     w.close();
   }
 }
-run().catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
-});
+run()
+  .then(() => run(true))
+  .catch((err) => {
+    console.error(err);
+    process.exitCode = 1;
+  });

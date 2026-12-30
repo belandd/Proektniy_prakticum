@@ -12,10 +12,11 @@ import (
 
 type settingsView struct {
 	Base
-	Form    app.ProjectInput
-	Authors []domain.Author
-	Teams   []domain.Team
-	Members map[int64]map[int64]bool
+	Form     app.ProjectInput
+	Telegram app.TelegramSettings
+	Authors  []domain.Author
+	Teams    []domain.Team
+	Members  map[int64]map[int64]bool
 }
 
 func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +41,13 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, p *doma
 		h.fail(w, r, err)
 		return
 	}
-	v := settingsView{Base: h.base(r, "Настройки — "+p.Name), Form: form, Authors: authors, Teams: teams,
+	bot, err := h.App.TelegramSettings(r.Context(), p.ID)
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
+	v := settingsView{Telegram: bot, Base: h.base(r, "Настройки — "+p.Name), Form: form, Authors: authors, Teams: teams,
 		Members: map[int64]map[int64]bool{}}
 	for _, t := range teams {
 		v.Members[t.ID] = map[int64]bool{}
@@ -65,6 +72,21 @@ func (h *Handler) saveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, r, fmt.Sprintf("/projects/%d/settings", p.ID), "saved")
+}
+
+func (h *Handler) saveTelegram(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.project(w, r)
+	if !ok {
+		return
+	}
+	remove := r.PostFormValue("disconnect") == "yes"
+	err := h.App.ConfigureTelegram(r.Context(), p.ID, httpx.User(r).Login, r.PostFormValue("bot_token"), remove)
+	if err != nil {
+		status, msg := httpx.StatusOf(err)
+		h.renderSettings(w, r, p, status, app.ProjectInput{Name: p.Name, RepoURL: p.RepoURL, Branch: p.Branch, Provider: p.Provider, ProviderURL: p.ProviderURL, ProviderProjectID: p.ProviderProjectID}, msg)
+		return
+	}
+	http.Redirect(w, r, fmt.Sprintf("/projects/%d/settings?msg=saved#telegram", p.ID), http.StatusSeeOther)
 }
 
 func (h *Handler) deleteProject(w http.ResponseWriter, r *http.Request) {

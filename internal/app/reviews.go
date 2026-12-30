@@ -75,6 +75,14 @@ func (a *App) ReviewPeriod(ctx context.Context, id int64, now time.Time, days in
 	if err != nil {
 		return ReviewBoard{}, err
 	}
+	var visibility struct{ Hidden map[int]time.Time }
+	if _, err := a.Store.ReadFlow(ctx, id, &visibility, false); err != nil {
+		return ReviewBoard{}, err
+	}
+	pulls = slices.DeleteFunc(pulls, func(pr *domain.Pull) bool {
+		_, hidden := visibility.Hidden[pr.IID]
+		return hidden
+	})
 	b := ReviewBoard{People: map[string]*Reviewer{}, Rows: []*PullRow{}, Config: cfg, Updated: meta.Updated, Warning: meta.Warning, From: now.AddDate(0, 0, -days), To: now}
 	if p.Provider == domain.ProviderT1Code {
 		b.Provider = "Т1 Код"

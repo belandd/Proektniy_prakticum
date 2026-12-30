@@ -83,6 +83,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	page("GET /reports/{rid}", h.report)
 	page("GET /projects/{id}/settings", h.settings)
 	page("POST /projects/{id}/settings", h.saveSettings)
+	page("POST /projects/{id}/settings/telegram", h.saveTelegram)
 	page("POST /projects/{id}/delete", h.deleteProject)
 	page("POST /projects/{id}/teams", h.saveTeam)
 	page("POST /projects/{id}/teams/{tid}/delete", h.deleteTeam)

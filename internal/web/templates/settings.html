@@ -5,7 +5,7 @@
     <div class="eyebrow">{{$p.Name}} · управление</div>
     <h1 class="display-xl">Настройки</h1>
   </div>
-  <p class="lead">Параметры репозитория, команды внутри проекта и объединение дублей авторов.</p>
+  <p class="lead">Параметры репозитория, <a href="#telegram">Telegram-бот</a>, команды и объединение дублей авторов.</p>
 </section>
 
 <section class="split" id="source">
@@ -38,6 +38,42 @@
     {{if $p.HasToken}}<label class="check span2"><input type="checkbox" name="clear_token"> Удалить сохранённый токен</label>{{end}}
     <div class="span2"><button class="btn btn-accent btn-lg">Сохранить</button></div>
   </form>
+</section>
+
+<section class="split" id="telegram">
+  <div class="split-side">
+    <h2 class="display-s">Telegram-бот</h2>
+    <p class="note">Бот сообщает о назначении на ревью, напоминает о дедлайне и предупреждает, когда продления закончились.</p>
+  </div>
+  <div class="stack">
+    {{if .Telegram.Name}}
+    <div class="row-actions">
+      <a class="btn btn-outline" href="https://t.me/{{.Telegram.Name}}" target="_blank" rel="noopener noreferrer">@{{.Telegram.Name}} ↗</a>
+      <span class="note">{{if .Telegram.Custom}}Бот проекта{{else}}Бот сервера{{end}} · Подключено разработчиков — {{.Telegram.Linked}}</span>
+    </div>
+    {{if not .Telegram.Enabled}}<p class="alert">Уведомления выключены. Включите Telegram в <a href="/projects/{{$p.ID}}/reviews">настройках Code Review</a>.</p>{{end}}
+    {{end}}
+    <form method="post" action="/projects/{{$p.ID}}/settings/telegram" class="stack">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <label class="field">{{if .Telegram.Custom}}Новый токен от BotFather{{else}}Токен от BotFather{{end}}
+        <input type="password" name="bot_token" autocomplete="new-password" spellcheck="false" required maxlength="150" placeholder="Вставьте токен бота">
+        <span class="hint">Создайте отдельного бота через /newbot в <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a>. TeamPulse проверит токен, определит имя бота и сохранит токен в зашифрованном виде.</span>
+      </label>
+      {{if .Telegram.Linked}}<p class="note">При смене бота разработчикам потребуется заново нажать Start. Замена токена того же бота сохраняет привязки.</p>{{end}}
+      <div><button class="btn btn-accent">{{if .Telegram.Custom}}Проверить и обновить{{else}}Подключить бота{{end}}</button></div>
+    </form>
+    <p class="note">Укажите @имя в профиле разработчика. Для регистрации разработчик открывает личный чат с ботом проекта и нажимает Start. Если бот общий, имя не указано или совпадает у нескольких человек, используйте персональную ссылку из профиля.</p>
+    {{if .Telegram.Custom}}
+    <details>
+      <summary>Отключить бота проекта</summary>
+      <form method="post" action="/projects/{{$p.ID}}/settings/telegram" class="stack">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <label class="check"><input type="checkbox" name="disconnect" value="yes" required> Удалить токен и привязки чатов этого проекта. Если на сервере задан общий бот, он снова станет доступен.</label>
+        <div><button class="btn btn-danger">Отключить</button></div>
+      </form>
+    </details>
+    {{end}}
+  </div>
 </section>
 
 <section class="split">

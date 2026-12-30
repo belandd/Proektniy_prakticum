@@ -101,13 +101,31 @@ func (s *Store) FinishHooks(ctx context.Context, id, n int64, iid int) error {
 	_, e := s.db.ExecContext(ctx, "UPDATE review_hooks SET processed=1 WHERE project_id=? AND rowid<=? AND (iid=? OR ?=0)", id, n, iid, iid)
 	return e
 }
-func (s *Store) BotCursor(ctx context.Context) (int64, error) {
+func (s *Store) ProjectBots(ctx context.Context) (map[int64]string, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT project_id,json_extract(payload,'$.ProjectBot') FROM review_flow WHERE json_type(payload,'$.ProjectBot')='object'")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	bots := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var cfg string
+		if err := rows.Scan(&id, &cfg); err != nil {
+			return nil, err
+		}
+		bots[id] = cfg
+	}
+	return bots, rows.Err()
+}
+func (s *Store) BotCursor(ctx context.Context) (int64, error) { return s.InboxCursor(ctx, 1) }
+func (s *Store) InboxCursor(ctx context.Context, key int64) (int64, error) {
 	var i int64
-	e := s.db.QueryRowContext(ctx, "SELECT coalesce(max(cursor),0) FROM review_bot").Scan(&i)
+	e := s.db.QueryRowContext(ctx, "SELECT coalesce(max(cursor),0) FROM review_bot WHERE id=?", key).Scan(&i)
 	return i, e
 }
-func (s *Store) AdvanceBot(ctx context.Context, i int64) error {
-	_, e := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO review_bot VALUES(1,?)", i)
+func (s *Store) AdvanceInbox(ctx context.Context, key, i int64) error {
+	_, e := s.db.ExecContext(ctx, "INSERT OR REPLACE INTO review_bot VALUES(?,?)", key, i)
 	return e
 }
 

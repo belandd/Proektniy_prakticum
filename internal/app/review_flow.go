@@ -38,7 +38,10 @@ func (x *Cycle) active() bool { return x.Result == "" }
 func (x *Cycle) done() bool   { return isReview(x.Result) }
 
 type flowState struct {
-	missingTimeline map[int]bool // Derived from the current GitHub snapshot, never persisted.
+	ProjectBot      *projectBot `json:",omitempty"`
+	client          botClient
+	Hidden          map[int]time.Time `json:",omitempty"`
+	missingTimeline map[int]bool      // Derived from the current GitHub snapshot, never persisted.
 	BotRetryAt      time.Time
 	Pending         map[int]reviewIntent
 	Policy          ReviewPolicy
@@ -73,7 +76,7 @@ func (s *flowState) remaining(login string, t time.Time, c ReviewPolicy) int {
 }
 func (s *flowState) waitingForSync(iid int) bool {
 	_, pending := s.Pending[iid]
-	return pending || s.missingTimeline[iid]
+	return pending || s.missingTimeline[iid] || !s.Hidden[iid].IsZero()
 }
 
 func (s *flowState) canExtend(x *Cycle, who string, now time.Time) bool {
@@ -93,6 +96,7 @@ func (s *flowState) extend(x *Cycle, who string, now, expected time.Time) error 
 }
 
 type FlowRow struct {
+	HiddenAt                                 *time.Time `json:",omitempty"`
 	current                                  map[string]*Cycle
 	Teams                                    []string
 	Confirming                               bool
@@ -221,9 +225,13 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 	if e != nil {
 		return nil, e
 	}
+	s.client, e = a.projectClient(s.ProjectBot)
+	if e != nil {
+		return nil, e
+	}
 	pulls, audit, cfg, m := snapshot.pulls, snapshot.audit, snapshot.cfg, snapshot.meta
 	github := p.Provider != domain.ProviderT1Code && provider.NewGitHub(p.RepoURL, "") != nil
-	f := &flowBoard{snapshot: snapshot, Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: botReady(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
+	f := &flowBoard{snapshot: snapshot, Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: s.bot().ready(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
 	if github && m.AccessError != "" {
 		f.Warning += " · Участники GitHub. " + m.AccessError
 	}
@@ -306,8 +314,12 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 		}
 	}
 	for _, r := range f.Rows {
-		s.reconcile(r, now)
-		s.resolveIntent(r, now)
+		if at, hidden := s.Hidden[r.IID]; hidden {
+			r.Tab, r.HiddenAt = "hidden", &at
+		} else {
+			s.reconcile(r, now)
+			s.resolveIntent(r, now)
+		}
 		f.Counts[r.Tab]++
 	}
 	f.index = reviewIndex{modules: map[string]map[string]map[int]time.Time{}}
@@ -318,7 +330,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 			continue
 		}
 		if x.active() {
-			if f.byID[x.IID] == nil {
+			if f.byID[x.IID] == nil || f.byID[x.IID].Tab == "hidden" {
 				continue
 			}
 			if github && !now.Before(x.Due) && (m.Warning != "" || !f.byID[x.IID].pr.EventsOK || now.Sub(f.byID[x.IID].pr.Fetched) > 15*time.Minute) {

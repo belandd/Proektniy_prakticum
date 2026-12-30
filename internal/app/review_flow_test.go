@@ -410,3 +410,96 @@ func TestReviewBotDeliveryAndRestart(t *testing.T) {
 		t.Fatal("callback", err)
 	}
 }
+
+func TestHideReviewAndRestoreAfterSync(t *testing.T) {
+	a, p := reviewFixture(t, 2)
+	ctx := t.Context()
+	call := func(q FlowRequest) *flowBoard {
+		t.Helper()
+		b, err := a.ReviewFlow(ctx, p, "owner", true, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	call(FlowRequest{Action: "assign", IID: 1, Login: "a"})
+	x := call(FlowRequest{Tab: "active"}).Rows[0].Cycles[0]
+	call(FlowRequest{Action: "hide", IID: 1})
+	if _, err := a.ReviewFlow(ctx, p, "owner", true, FlowRequest{Action: "remind", IID: 1, Cycle: x.ID}); err == nil {
+		t.Fatal("hidden reminder")
+	}
+	b := call(FlowRequest{Tab: "hidden", View: "list"})
+	if b.Total != 1 || b.Counts["active"] != 0 || b.Counts["queue"] != 1 || b.People["a"].Active != 0 || b.People["a"].Load != 0 || b.Rows[0].HiddenAt == nil {
+		t.Fatal("hidden PR still counted")
+	}
+	b.state.schedule(x.Due.Add(time.Hour))
+	if b.state.Cycles[0].Late || b.state.canExtend(b.state.Cycles[0], "a", time.Now()) {
+		t.Fatal("hidden timer is active")
+	}
+	old, err := a.ReviewBoard(ctx, p.ID, time.Now())
+	if err != nil || len(old.Rows) != 1 || old.Rows[0].IID != 2 {
+		t.Fatal("legacy visibility", err)
+	}
+	prs, _, _, meta, err := a.Store.Pulls(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prs[0].Title = "synced"
+	if err = a.Store.SavePulls(ctx, p.ID, prs, meta); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.reviewTick(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if b := call(FlowRequest{Tab: "hidden", Search: "synced"}); b.Total != 1 {
+		t.Fatal("hidden PR returned on sync")
+	}
+	call(FlowRequest{Action: "restore", IID: 1})
+	b = call(FlowRequest{Tab: "active", IID: 1})
+	if b.Total != 1 || b.People["a"].Active != 1 || b.Rows[0].Cycles[0].ID != x.ID || b.Rows[0].Cycles[0].Due.Before(x.Due) {
+		t.Fatal("lost assignment on restore")
+	}
+	if b.Counts["hidden"] != 0 || len(b.Rows[0].History) < 3 {
+		t.Fatal("missing history")
+	}
+}
+
+func TestPreviewWithoutCollaboratorList(t *testing.T) {
+	a, p := reviewFixture(t, 2)
+	ctx := t.Context()
+
+	prs, _, _, meta, err := a.Store.Pulls(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta.Access = nil
+	prs[1].Remote = []string{"a"}
+	if err = a.Store.SavePulls(ctx, p.ID, prs, meta); err != nil {
+		t.Fatal(err)
+	}
+	for _, login := range []string{"a", "b"} {
+		if _, err = a.ReviewFlow(ctx, p, "owner", true, FlowRequest{Action: "member", Member: Profile{Login: login, Name: login, MaxReviews: 1}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.RepoURL = "https://github.com/example/repo"
+	b, err := a.ReviewFlow(ctx, p, "owner", true, FlowRequest{View: "list"})
+	if err != nil || len(b.Rows) != 1 || len(b.Rows[0].Choices) != 1 {
+		t.Fatal("preview missing or busy candidate offered", err)
+	}
+	c := b.Rows[0].Choices[0]
+	if c.Login != "b" || !c.PreviewOnly || c.After > b.People["b"].Limit {
+		t.Fatal(c)
+	}
+	if _, err = a.ReviewFlow(ctx, p, "owner", true, FlowRequest{Action: "assign", IID: 1, Login: "b"}); err == nil {
+		t.Fatal("published without access")
+	}
+	meta.Access = map[string]int64{"a": 22}
+	if err = a.Store.SavePulls(ctx, p.ID, prs, meta); err != nil {
+		t.Fatal(err)
+	}
+	b, err = a.ReviewFlow(ctx, p, "owner", true, FlowRequest{View: "list"})
+	if err != nil || len(b.Rows[0].Choices) != 0 {
+		t.Fatal("candidate missing from confirmed collaborators", err)
+	}
+}

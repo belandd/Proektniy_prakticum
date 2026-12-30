@@ -196,3 +196,129 @@ func TestPersonalTelegramPolling(t *testing.T) {
 		t.Fatal(cursor, err)
 	}
 }
+
+func TestProjectTelegramRegistrationAndNotifications(t *testing.T) {
+	a, p := reviewFixture(t, 1)
+	ctx := t.Context()
+	const token = "87654:example_token_for_local_testing"
+	var sent []string
+	botStub(t, func(req *http.Request) (*http.Response, error) {
+		if req.URL.Host != "api.telegram.org" || !strings.HasPrefix(req.URL.Path, "/bot"+token+"/") {
+			t.Fatal("wrong bot")
+		}
+		switch req.URL.Path[strings.LastIndex(req.URL.Path, "/")+1:] {
+		case "getMe":
+			return botResponse(200, `{"ok":true,"result":{"id":87654,"is_bot":true,"username":"project_bot"}}`)
+		case "getWebhookInfo":
+			return botResponse(200, `{"ok":true,"result":{"url":""}}`)
+		case "getUpdates":
+			return botResponse(200, `{"ok":true,"result":[{"update_id":25,"message":{"text":"/start","from":{"id":123,"username":"AleX"},"chat":{"id":123,"type":"private"}}}]}`)
+		case "sendMessage":
+			var m struct {
+				Chat   int64 `json:"chat_id"`
+				Text   string
+				Markup json.RawMessage `json:"reply_markup"`
+			}
+			if err := json.NewDecoder(req.Body).Decode(&m); err != nil || m.Chat != 123 {
+				t.Fatal("wrong chat", err)
+			}
+			sent = append(sent, m.Text+string(m.Markup))
+			return botResponse(200, `{"ok":true,"result":{}}`)
+		}
+		t.Fatal("unexpected method")
+		return nil, nil
+	})
+	t.Setenv("TELEGRAM_BOT_TOKEN", "")
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(q FlowRequest) *flowBoard {
+		t.Helper()
+		b, err := a.ReviewFlow(ctx, p, "owner", true, q)
+		check(err)
+		return b
+	}
+	check(a.ConfigureTelegram(ctx, p.ID, "owner", token, false))
+	cfg := defaultPolicy()
+	cfg.Monthly = 1
+	call(FlowRequest{Action: "policy", Policy: cfg})
+	call(FlowRequest{Action: "member", Member: Profile{Login: "a", Name: "Alex", Telegram: "@alex"}})
+	info, err := a.TelegramSettings(ctx, p.ID)
+	check(err)
+	if info.Linked != 0 || info.Name != "project_bot" || !info.Custom {
+		t.Fatal(info)
+	}
+	settings, err := json.Marshal(call(FlowRequest{View: "settings"}))
+	check(err)
+	raw, err := a.Store.ProjectBots(ctx)
+	check(err)
+	if strings.Contains(raw[p.ID], token) || strings.Contains(string(settings), token) || strings.Contains(string(settings), "Cipher") {
+		t.Fatal("bot credentials leaked")
+	}
+	if link := call(FlowRequest{Action: "link", Login: "a"}).Link; !strings.HasPrefix(link, "https://t.me/project_bot?start=") {
+		t.Fatal("wrong bot link")
+	}
+	check(a.pollTelegram(ctx, []domain.Project{p}))
+	info, err = a.TelegramSettings(ctx, p.ID)
+	check(err)
+	if info.Linked != 1 || len(sent) != 1 {
+		t.Fatal("registration", info, len(sent))
+	}
+	if cursor, e := a.Store.InboxCursor(ctx, -87654); e != nil || cursor != 26 {
+		t.Fatal(cursor, e)
+	}
+	check(a.ConfigureTelegram(ctx, p.ID, "owner", token, false))
+	call(FlowRequest{Action: "assign", Login: "a", IID: 1})
+	check(a.reviewTick(ctx, p))
+	if len(sent) != 2 || !strings.Contains(sent[1], "назначено") || !strings.Contains(sent[1], "Продлить") {
+		t.Fatal(sent)
+	}
+	call(FlowRequest{Action: "deadline", IID: 1, Cycle: 1, Due: time.Now().UTC().Add(time.Hour)})
+	check(a.reviewTick(ctx, p))
+	if !strings.Contains(sent[len(sent)-1], "Напоминание") {
+		t.Fatal(sent)
+	}
+	x := call(FlowRequest{Tab: "active"}).Rows[0].Cycles[0]
+	m := tgMessage{Chat: tgPerson{ID: 123, Type: "private"}, From: tgPerson{ID: 123}}
+	_, err = a.botCommand(ctx, p, m, fmt.Sprintf("%d:1:%d", p.ID, x.Due.UnixNano()))
+	check(err)
+	check(a.reviewTick(ctx, p))
+	last := sent[len(sent)-1]
+	if !strings.Contains(last, "месяц исчерпан") || !strings.Contains(last, "продлений больше нет") || strings.Contains(last, "Продлить на") {
+		t.Fatal(last)
+	}
+	check(a.ConfigureTelegram(ctx, p.ID, "owner", "", true))
+	info, err = a.TelegramSettings(ctx, p.ID)
+	check(err)
+	if info.Custom || info.Linked != 0 || info.Name != "" {
+		t.Fatal("disconnect", info)
+	}
+}
+
+func TestRegistrationRequiresUniquePrivateSender(t *testing.T) {
+	s := newFlow()
+	now := time.Now()
+	m := tgMessage{From: tgPerson{ID: 7, Username: "name"}, Chat: tgPerson{ID: 7, Type: "private"}}
+	for _, k := range []string{"a", "b"} {
+		s.Members[k] = &Member{Profile: Profile{Login: k, Telegram: "@name"}}
+	}
+	if s.register(m, now) {
+		t.Fatal("ambiguous account")
+	}
+	delete(s.Members, "b")
+	m.Chat.Type = "group"
+	if s.register(m, now) {
+		t.Fatal("group binding")
+	}
+	m.Chat.Type = "private"
+	if !s.register(m, now) {
+		t.Fatal("matching private account")
+	}
+	m.Chat.ID, m.From.ID = 8, 8
+	if s.register(m, now) || s.Members["a"].Chat != 7 {
+		t.Fatal("redirected existing binding")
+	}
+}

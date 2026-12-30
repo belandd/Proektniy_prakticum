@@ -115,6 +115,9 @@ func (f *flowBoard) page(q FlowRequest) {
 	}
 	f.PlannedDue = end
 	for _, r := range f.Rows {
+		if r.Tab == "hidden" && f.Role != "admin" {
+			continue
+		}
 		r.Cycles = slices.DeleteFunc(r.Cycles, func(x *Cycle) bool { return !f.visible(x.Login) })
 		if f.Role != "admin" {
 			if f.Role == "developer" {
@@ -134,7 +137,7 @@ func (f *flowBoard) page(q FlowRequest) {
 			}
 		}
 		f.Counts[r.Tab]++
-		if r.NeedsSync {
+		if r.NeedsSync && r.Tab != "hidden" {
 			f.Incomplete++
 		}
 		if q.View == "analytics" && r.Tab == "queue" && !r.NeedsSync && !r.Confirming && f.Role != "developer" {
@@ -184,6 +187,9 @@ func (f *flowBoard) page(q FlowRequest) {
 			}
 		}
 		rows = append(rows, r)
+	}
+	if q.Tab == "hidden" {
+		slices.SortStableFunc(rows, func(a, b *FlowRow) int { return b.HiddenAt.Compare(*a.HiddenAt) })
 	}
 	if q.Tab == "active" {
 		due := func(r *FlowRow) time.Time {
@@ -319,6 +325,18 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 			return nil, domain.ErrNotFound
 		}
 	}
+	if q.Action == "hide" || q.Action == "restore" {
+		if err := f.changeVisibility(q, user); err != nil {
+			return nil, err
+		}
+		if err := a.Store.SaveFlow(ctx, p.ID, v, s, nil); err != nil {
+			return nil, err
+		}
+		return &flowBoard{Message: f.Message}, nil
+	}
+	if !s.Hidden[q.IID].IsZero() {
+		return nil, invalid("сначала восстановите PR из скрытых")
+	}
 	token, e := a.Box.Decrypt(p.TokenEnc)
 	if e != nil {
 		return nil, e
@@ -364,12 +382,12 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 			}
 			f.Message = "GitHub доступен"
 		}
-		if botReady() {
+		if s.bot().ready() {
 			var me struct{ Username string }
-			if !telegram(ctx, "getMe", nil, &me) {
+			if !s.bot().call(ctx, "getMe", nil, &me) {
 				return nil, invalid("бот недоступен")
 			}
-			if !strings.EqualFold(me.Username, strings.TrimPrefix(os.Getenv("TELEGRAM_BOT_USERNAME"), "@")) {
+			if !strings.EqualFold(me.Username, s.bot().name) {
 				return nil, invalid("имя бота не совпадает с владельцем токена")
 			}
 			f.Message += " · Telegram доступен"
@@ -455,4 +473,50 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 		}
 	}
 	return &flowBoard{Message: f.Message, Link: f.Link, Preview: f.Preview}, nil
+}
+
+// Visibility is local to the project. Keep the provider snapshot and cycle IDs
+// intact, including references in Telegram callbacks and the audit history.
+func (f *flowBoard) changeVisibility(q FlowRequest, actor string) error {
+	s, r := f.state, f.byID[q.IID]
+	if f.Role != "admin" || r == nil {
+		return domain.ErrNotFound
+	}
+	if r.Confirming {
+		return invalid("дождитесь сверки назначения с GitHub")
+	}
+	at, hidden := s.Hidden[r.IID]
+	if q.Action == "hide" {
+		if hidden {
+			return invalid("PR уже скрыт")
+		}
+		if s.Hidden == nil {
+			s.Hidden = make(map[int]time.Time)
+		}
+		s.Hidden[r.IID] = f.now
+		s.log(f.now, r.IID, actor, "PR скрыт в TeamPulse")
+		f.Message = fmt.Sprintf("PR #%d перемещён в скрытые", r.IID)
+		return nil
+	}
+	if !hidden {
+		return invalid("PR уже восстановлен")
+	}
+	delete(s.Hidden, r.IID)
+	// Resume only outstanding timers. A review completed in the meantime
+	// will be reconciled against the latest provider data on the next load.
+	for _, x := range r.Cycles {
+		if !x.active() || x.AwaitingDetails || !x.Due.After(at) {
+			continue
+		}
+		oldDue := x.Due
+		x.Due = oldDue.Add(f.now.Sub(at))
+		for _, j := range s.Jobs {
+			if j.Cycle == x.ID && j.Due.Equal(oldDue) {
+				j.Due = x.Due
+			}
+		}
+	}
+	s.log(f.now, r.IID, actor, "PR восстановлен в TeamPulse")
+	f.Message = fmt.Sprintf("PR #%d восстановлен", r.IID)
+	return nil
 }
