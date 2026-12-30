@@ -1,0 +1,199 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"teampulse/internal/domain"
+	"teampulse/internal/provider"
+)
+
+// Опрос Telegram и расчёт сроков не ждут долгой загрузки списка PR.
+func (a *App) StartReviews(ctx context.Context) {
+	a.wg.Go(func() { a.runReviewLoop(ctx, 10*time.Second, a.reviewTick) })
+	a.wg.Go(func() { a.runReviewLoop(ctx, 10*time.Second, a.syncReviewProject) })
+	if botReady() {
+		a.wg.Go(func() {
+			ticker := time.NewTicker(4 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					ps, e := a.Store.ListProjects(ctx)
+					if e == nil {
+						e = a.pollTelegram(ctx, ps)
+					}
+					if e != nil && !errors.Is(e, domain.ErrSyncActive) {
+						a.Log.Warn("review bot", "err", e)
+					}
+				}
+			}
+		})
+	}
+}
+
+func (a *App) runReviewLoop(ctx context.Context, interval time.Duration, process func(context.Context, domain.Project) error) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		projects, err := a.Store.ListProjects(ctx)
+		if err != nil {
+			a.Log.Warn("review projects", "err", err)
+		}
+		for _, p := range projects {
+			if ctx.Err() != nil {
+				return
+			}
+			if err = process(ctx, p); err != nil && !errors.Is(err, domain.ErrSyncActive) && ctx.Err() == nil {
+				a.Log.Warn("review worker", "project", p.ID, "err", err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func (a *App) syncReviewProject(ctx context.Context, p domain.Project) error {
+	if p.Provider == domain.ProviderT1Code || provider.NewGitHub(p.RepoURL, "") == nil {
+		return nil
+	}
+	meta, e := a.Store.PullMeta(ctx, p.ID)
+	if e != nil {
+		return e
+	}
+	now := time.Now().UTC()
+	if meta.Authenticated == p.HasToken && now.Before(meta.RetryAt) {
+		return nil
+	}
+	n, iid, e := a.Store.PendingHook(ctx, p.ID)
+	if e != nil {
+		return e
+	}
+	if n != 0 {
+		e = a.RefreshOnePull(ctx, p.ID, iid)
+		if e == nil {
+			return a.Store.FinishHooks(ctx, p.ID, n, iid)
+		}
+		if errors.Is(e, domain.ErrSyncActive) {
+			return e
+		}
+		if err := a.Store.RetryHooks(ctx, p.ID, n, iid, now.Add(30*time.Second)); err != nil {
+			return err
+		}
+		return e
+	}
+	// Не расходуем анонимную квоту на ещё не импортированные репозитории.
+	interval := 10 * time.Minute
+	if !p.HasToken {
+		if meta.Updated.IsZero() && p.LastSyncAt == nil {
+			return nil
+		}
+		interval = 65 * time.Minute
+	}
+	last := meta.LastAttempt
+	if meta.Updated.After(last) {
+		last = meta.Updated
+	}
+	if meta.Authenticated == p.HasToken && now.Before(last.Add(interval)) {
+		return nil
+	}
+	return a.RefreshPulls(ctx, p.ID)
+}
+
+// Следующее пробуждение можно вычислить из сохранённых условий. Смена
+// назначения, привязка чата или новый снимок PR инвалидируют эту дату.
+func (s *flowState) nextRun(now time.Time) time.Time {
+	next := now.Add(24 * time.Hour)
+	earlier := func(t time.Time) {
+		if t.Before(next) {
+			next = t
+		}
+	}
+	for _, d := range s.Members {
+		if d.Until != "" {
+			end, err := time.ParseInLocation(time.DateOnly, d.Until, s.Policy.location())
+			if err == nil {
+				earlier(end.AddDate(0, 0, 1))
+			}
+		}
+	}
+	for _, x := range s.Cycles {
+		if _, pending := s.Pending[x.IID]; pending || !x.active() || x.AwaitingDetails || x.Late {
+			continue
+		}
+		earlier(x.Due)
+		if rem := x.Due.Add(-time.Hour * time.Duration(x.Terms.Reminder)); rem.After(now) {
+			earlier(rem)
+		}
+	}
+	if botReady() && s.Policy.Telegram {
+		for _, j := range s.Jobs {
+			if _, pending := s.Pending[s.Cycles[j.Cycle-1].IID]; j.Done || pending {
+				continue
+			}
+			if d := s.Members[j.Recipient]; d != nil && d.Chat != 0 && d.Status != "fired" {
+				earlier(j.Next)
+			}
+		}
+	}
+	return next.UTC()
+}
+
+func (a *App) reviewTick(ctx context.Context, p domain.Project) error {
+	due, generation, e := a.Store.ReviewDue(ctx, p.ID)
+	if e != nil || !due {
+		return e
+	}
+	if !a.acquire(p.ID) {
+		return domain.ErrSyncActive
+	}
+	defer a.release(p.ID)
+	s := newFlow()
+	v, e := a.Store.ReadFlow(ctx, p.ID, s, true)
+	if e != nil {
+		return e
+	}
+	defer a.Store.ReleaseFlow(p.ID, v)
+	before, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	for k, d := range s.Members {
+		if d.Until != "" && d.Until < now.In(s.Policy.location()).Format(time.DateOnly) {
+			d.Status = "active"
+			d.From = ""
+			d.Until = ""
+			s.log(now, 0, "TeamPulse", "Возвращение @"+k)
+		}
+	}
+	f, e := a.loadBoard(ctx, p, s, now)
+	if e != nil {
+		return e
+	}
+	s.schedule(now)
+	scheduled, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	save := func() error { return a.Store.SaveFlow(context.WithoutCancel(ctx), p.ID, v, s, nil) }
+	if !bytes.Equal(before, scheduled) {
+		if e = save(); e != nil {
+			return e
+		}
+	}
+	if botReady() {
+		if e = f.deliver(ctx, p.ID, save); e != nil {
+			return e
+		}
+	}
+	return a.Store.ScheduleReviews(ctx, p.ID, v, generation, s.nextRun(now))
+}

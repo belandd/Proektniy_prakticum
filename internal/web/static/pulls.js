@@ -85,8 +85,6 @@
   function render() {
     const b=board;
     $('config').disabled=false;
-    $('count').textContent=b.Pending;
-    $('count').title='Ожидают первого ревью по загруженным данным';
     $('update').textContent=(b.Provider || 'Нет подключения')+' · Обновлено '+date(b.Updated);
     $('sync').disabled=!b.Provider;
     const partial=b.Rows.filter(r=>!r.EventsOK||!r.FilesOK).length;
@@ -139,7 +137,7 @@
       el(who,'div',assigned(r).length?assigned(r).map(name).join(', ')+' · '+(r.Mode==='local'?'локально':(board.Provider || 'провайдер')):'Не назначен');
       el(who,'small',top(r).map(c=>name(c.Key)+' '+Math.round(c.Score)).join(' · ') || (r.FilesOK?'Нет подходящей истории':'Нет расчёта'));
       const actions=el(line,'div');
-      if(r.Active)btn(actions,assigned(r).length?'Изменить':'Назначить',()=>openPR(r,true),'btn btn-outline');
+      if(r.Active)btn(actions,board.Provider==='GitHub'?'Локальный выбор':assigned(r).length?'Изменить':'Назначить',()=>openPR(r,true),'btn btn-outline');
       btn(actions,'Подробнее',()=>openPR(r));
       line.onclick=e=>{if(!e.target.closest('a,button'))openPR(r);};
     }
@@ -194,7 +192,8 @@
     const selected=new Set(assigned(r));
     const controls=new Map();
     if(r.Active){
-      const choose=group(assignment,'Назначить или заменить');
+      const localPlan=board.Provider==='GitHub';
+      const choose=group(assignment,localPlan?'План ревью в TeamPulse':'Назначить или заменить');
       choose.open=edit;
       const search=el(choose,'input');search.placeholder='Поиск разработчика';
       const choices=el(choose,'div',null,'pr-choices');
@@ -209,10 +208,10 @@
       search.oninput=()=>{for(const [k,v] of controls)v.parentNode.hidden=!(name(k)+' '+k).toLowerCase().includes(search.value.toLowerCase());};
       btn(choose,'Снять все',()=>{selected.clear();for(const v of controls.values())v.checked=false;});
       const publish=el(el(choose,'label','Синхронизировать с '+(board.Provider||'провайдером')),'input');
-      publish.type='checkbox';publish.disabled=!board.CanPublish;
-      el(choose,'small',board.CanPublish?'Для записи нужен подтверждённый логин. Без отметки изменения останутся в TeamPulse.':'Без авторизованного подключения доступны локальные назначения.');
+      publish.type='checkbox';publish.disabled=!board.CanPublish||localPlan;publish.parentElement.hidden=localPlan;
+      el(choose,'small',localPlan?'Локальный выбор сохраняется для анализа. Для отправки запроса в GitHub и запуска таймера используйте основную очередь.':board.CanPublish?'Для записи нужен подтверждённый логин. Без отметки изменения останутся в TeamPulse.':'Без авторизованного подключения доступны локальные назначения.');
       const msg=el(choose,'p');msg.setAttribute('role','status');
-      btn(choose,'Сохранить назначение',async()=>{
+      btn(choose,localPlan?'Сохранить выбор':'Сохранить назначение',async()=>{
         const overloaded=[...selected].filter(k=>!assigned(r).includes(k)&&board.People[k]?.Waiting>=board.Config.Overload);
         if(overloaded.length&&!confirm('Высокая нагрузка у '+overloaded.map(name).join(', ')+'. Продолжить?'))return;
         msg.textContent='Сохраняем…';
@@ -223,7 +222,7 @@
         }
       },'btn btn-accent');
     }
-    el(panel,'h3','Рекомендуемые ревьюеры');
+    el(panel,'h3',board.Provider==='GitHub'?'Опыт работы с файлами':'Рекомендуемые ревьюеры');
     if(r.MissingCommits)el(panel,'p','Нет подтверждённого списка коммитов. Рейтинг временно недоступен.');
     else if(!r.FilesOK)el(panel,'p','Список файлов неполный. Повторите синхронизацию.');
     else if(top(r).length<2)el(panel,'p','Мало подходящих участников с историей до открытия PR. Автор, боты и недоступные аккаунты исключены.');
@@ -239,7 +238,7 @@
       const calc=group(box,'Расчёт соответствия');
       const weights=board.Config.Weights.map((w,j)=>j===3&&!r.ReviewData?0:w), sum=weights.reduce((a,b)=>a+b);
       criteria.forEach((v,j)=>el(calc,'small',v+' · '+(j===3&&!r.ReviewData?missing:pct(c.Parts[j])+' × вес '+pct(weights[j]/sum)+' = '+(100*c.Parts[j]*weights[j]/sum).toFixed(1))));
-      if(r.Active)btn(box,'Выбрать для назначения',()=>{
+      if(r.Active)btn(box,board.Provider==='GitHub'?'Добавить в план':'Выбрать для назначения',()=>{
         const check=controls.get(c.Key);check.checked=true;selected.add(c.Key);
         assignment.querySelector('details').open=true;assignment.scrollIntoView();
       });
@@ -306,5 +305,5 @@
   };
   $('days').onchange=()=>request();
   $('config').disabled=true;
-  request().then(ok=>{$('config').disabled=!ok;});
+  $('legacy').ontoggle=()=>{if($('legacy').open)request()};
 })();

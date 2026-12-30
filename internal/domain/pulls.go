@@ -4,7 +4,12 @@ import "time"
 
 // Pull хранит снимок провайдера и факты графа на дату открытия.
 type Pull struct {
-	Fetched time.Time
+	IndexVersion int
+	// Directory coverage is separate from the file graph used by the legacy PR report.
+	DirectoryHistory map[string]DirectoryExperience
+	Stack            map[string]map[string]int
+	HeadSHA, BaseSHA string
+	Fetched          time.Time
 	MergeRequest
 	URL, Body, Source, Target string
 	Updated                   time.Time
@@ -30,7 +35,14 @@ type FileHistory struct {
 
 type ReviewEvent struct {
 	Kind, Actor, Target string
+	URL, Commit         string
+	ReviewID            int64
 	At                  time.Time
+}
+
+type DirectoryExperience struct {
+	Modules, Files int
+	Last           time.Time
 }
 
 type Experience struct {
@@ -57,9 +69,15 @@ func DefaultReviewConfig() ReviewConfig {
 }
 
 type PullCache struct {
-	Updated  time.Time
-	Warning  string
-	Accounts map[string]string // подтверждённые связи email с логином
-	Blocked  map[string]bool
-	GitHub   bool
+	IndexedSHA           string
+	Updated              time.Time
+	Warning              string
+	Accounts             map[string]string // подтверждённые связи email с логином
+	Blocked              map[string]bool
+	GitHub               bool
+	Access               map[string]int64
+	AccessAt             time.Time
+	LastAttempt, RetryAt time.Time
+	Authenticated        bool
+	AccessError          string
 }

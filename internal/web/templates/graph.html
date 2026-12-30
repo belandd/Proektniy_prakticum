@@ -5,12 +5,15 @@
 <script defer src="{{asset "graph.js"}}"></script>
 <link rel="stylesheet" href="{{asset "pulls.css"}}">
 <script defer src="{{asset "pulls.js"}}"></script>
+<script defer src="{{asset "reviews.js"}}"></script>
 {{end}}
 {{define "content"}}
 <div id="reviews" data-url="/api/projects/{{.Project.ID}}/pulls" data-csrf="{{.CSRF}}">
 <h1 class="display-xl">Граф PR</h1>
 <nav class="pr-tabs" aria-label="Граф PR"><button aria-pressed="true">Граф</button><button aria-pressed="false">Pull Requests <b id="pr-count">…</b></button></nav>
 <section id="pr-board" hidden>
+<div id="flow" data-url="/api/projects/{{.Project.ID}}/reviews"></div>
+<details id="pr-legacy"><summary>Анализ файлов, граф и метрики первого ревью</summary>
 <div class="pr-bar"><div><strong id="pr-update">Загрузка…</strong><div id="pr-notice" role="status"></div></div>
 <select id="pr-days" aria-label="Период статистики"><option value="7">7 дней</option><option value="30" selected>30 дней</option><option value="90">90 дней</option><option value="365">365 дней</option></select>
 <button class="btn btn-outline" id="pr-config">Настроить</button>
@@ -30,6 +33,7 @@
 </div>
 </form>
 <h2 id="pr-heading"></h2><div id="pr-list"></div>
+</details>
 </section>
 <dialog id="pr-detail" aria-label="Подробности"><button class="btn btn-outline" id="pr-close">Закрыть</button><div id="pr-content"></div></dialog>
 </div>

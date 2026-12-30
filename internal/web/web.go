@@ -69,6 +69,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	page("GET /{$}", h.index)
 	page("POST /projects", h.createProject)
 	page("GET /projects/{id}", h.dashboard)
+	mux.Handle("GET /projects/{id}/reviews", h.Auth.Web(http.HandlerFunc(h.reviewPage)))
 	page("GET /projects/{id}/graph", h.graph)
 	page("GET /projects/{id}/board", h.board)
 	page("GET /projects/{id}/delivery", h.delivery)

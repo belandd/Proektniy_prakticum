@@ -32,6 +32,8 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route("DELETE /api/projects/{id}", h.deleteProject)
 	route("POST /api/projects/{id}/sync", h.sync)
 
+	mux.Handle("POST /api/projects/{id}/reviews", h.Auth.API(http.HandlerFunc(h.flow)))
+	mux.HandleFunc("POST /hooks/github/{id}", h.githubHook)
 	route("GET /api/projects/{id}/pulls", h.pulls)
 	route("POST /api/projects/{id}/pulls/sync", h.pulls)
 	route("POST /api/projects/{id}/pulls/{iid}/sync", h.pulls)

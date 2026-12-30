@@ -135,6 +135,8 @@ func (a *App) ReviewPeriod(ctx context.Context, id int64, now time.Time, days in
 	idx := buildReviewIndex(pulls)
 	for _, r := range b.Rows {
 		r.Ranking, r.ReviewData = rankPull(r.Pull, idx, b.People, cfg)
+		// These private ranking inputs are not rendered in the file graph.
+		r.Stack, r.DirectoryHistory = nil, nil
 	}
 	return b, nil
 }
@@ -310,6 +312,34 @@ func (a *App) ReviewSettings(ctx context.Context, id int64, c domain.ReviewConfi
 }
 
 func (a *App) AssignReview(ctx context.Context, id int64, iid int, actor string, before, after []string, publish bool) error {
+	p, err := a.Store.GetProject(ctx, id)
+	if err != nil {
+		return err
+	}
+	if publish && p.Provider != domain.ProviderT1Code && provider.NewGitHub(p.RepoURL, "") != nil {
+		// Local selections remain available to the file graph, but only
+		// confirmed GitHub changes become new assignments with deadlines.
+		q := FlowRequest{IID: iid, Action: "cancel", legacy: true, before: before}
+		for _, k := range after {
+			if !slices.Contains(before, k) {
+				if q.Login != "" {
+					return invalid("назначайте по одному ревьюеру")
+				}
+				q.Action = "assign"
+				q.Login = k
+			}
+		}
+		for _, k := range before {
+			if !slices.Contains(after, k) {
+				if q.replace != "" {
+					return invalid("снимайте по одному назначению")
+				}
+				q.replace = k
+			}
+		}
+		_, err = a.ReviewFlow(ctx, p, actor, true, q)
+		return err
+	}
 	if !a.acquire(id) {
 		return domain.ErrSyncActive
 	}
@@ -345,16 +375,11 @@ func (a *App) AssignReview(ctx context.Context, id int64, iid int, actor string,
 			if err != nil {
 				return err
 			}
-			var client provider.ReviewerAssigner
-			if p.Provider == domain.ProviderT1Code {
-				v, err := a.NewProvider(p, token)
-				if err != nil {
-					return err
-				}
-				client, _ = v.(provider.ReviewerAssigner)
-			} else {
-				client = provider.NewGitHub(p.RepoURL, token)
+			v, err := a.NewProvider(p, token)
+			if err != nil {
+				return err
 			}
+			client, _ := v.(provider.ReviewerAssigner)
 			if client == nil {
 				return invalid("назначение не поддерживается")
 			}
