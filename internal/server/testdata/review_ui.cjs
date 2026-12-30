@@ -81,6 +81,8 @@ async function run() {
     assert.equal(d.querySelector("#pr-board").hidden, false);
     await wait(() => list().includes("#32"));
     assert.ok(list().indexOf("#32") < list().indexOf("#33"));
+    assert.doesNotMatch(list(), /Рекомендации/);
+    assert.equal(root.querySelector(".flow-queue article").children.length, 3);
     assert.ok(!list().includes("#34"));
     const search = root.querySelector("input[type=search]");
     input(search, "#33");
@@ -94,8 +96,29 @@ async function run() {
     await click("Сбросить");
     assert.match(list(), /#32/);
     await click("Разработчики");
+    const heading = modal.querySelector(".pr-dialog-header h2");
+    assert.equal(heading.textContent, "Разработчики");
+    assert.equal(heading.id, modal.getAttribute("aria-labelledby"));
+    assert.ok(modal.classList.contains("flow-wide"));
+    assert.ok(modal.querySelector(".pr-dialog-header button"));
+    assert.ok(!modal.querySelector(".flow-panel").contains(heading));
     assert.equal(modal.querySelectorAll("tbody tr").length, 2);
     assert.equal(modal.querySelectorAll("progress").length, 4);
+    const add = modal.querySelector(".flow-team-heading .btn-accent");
+    assert.equal(add.textContent, "Добавить");
+    await click("Добавить", modal.querySelector(".flow-report"));
+    assert.equal(heading.textContent, "Добавить разработчика");
+    assert.equal(modal.querySelector("input[type=file]"), null);
+    const [name, login] = modal.querySelectorAll("input[required]");
+    input(name, "Мария Орлова");
+    input(login, "@maria");
+    await click("Сохранить");
+    assert.equal(heading.textContent, "Разработчики");
+    assert.equal(modal.querySelectorAll("tbody tr").length, 3);
+    assert.match(
+      modal.querySelector(".flow-added").textContent,
+      /Мария Орлова@maria/,
+    );
     await click("Импортировать CSV");
     const file = modal.querySelector("input[type=file]");
     const csv =
@@ -111,12 +134,30 @@ async function run() {
     await click("Подтвердить импорт");
     await click("Закрыть");
     await click("Настройки");
+    assert.ok(!modal.classList.contains("flow-wide"));
+    assert.match(heading.textContent, /Настройки/);
     assert.match(modal.textContent, /Рабочее время/);
     await click("Сохранить");
     await click("Назначить проверяющего");
-    assert.match(modal.textContent, /компетенции/);
-    assert.match(modal.textContent, /Александр/);
-    await click("Назначить");
+    const trigger = root.querySelector(".flow-picker > button");
+    const menu = () => trigger.nextElementSibling;
+    assert.ok(!modal.open);
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+    assert.match(menu().textContent, /Александр/);
+    assert.equal(menu().querySelectorAll(".flow-choice").length, 1);
+    d.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape" }));
+    assert.equal(menu(), null);
+    assert.equal(d.activeElement, trigger);
+    await trigger.onclick();
+    d.body.click();
+    assert.equal(menu(), null);
+    await trigger.onclick();
+    await trigger.onclick();
+    assert.equal(menu(), null);
+    await trigger.onclick();
+    menu().querySelector("summary").click();
+    assert.match(menu().textContent, /компетенции/);
+    await click("Назначить @alex", menu());
     await click("На проверке");
     assert.match(list(), /Осталось/);
     assert.match(list(), /Telegram не подключён/);
@@ -132,7 +173,18 @@ async function run() {
     await click("Снять назначение");
     await click("Сохранить");
     await click("Действующие");
-    assert.match(list(), /Недоступен в срок проверки/);
+    assert.doesNotMatch(list(), /Недоступен в срок проверки/);
+    await click("Назначить проверяющего");
+    assert.match(
+      root.querySelector(".flow-menu").textContent,
+      /Нет доступных проверяющих/,
+    );
+    assert.match(
+      root.querySelector(".flow-menu").textContent,
+      /Недоступен в срок проверки/,
+    );
+    assert.equal(root.querySelector(".flow-choice"), null);
+    assert.ok(!modal.open);
     assert.match(list(), /#32/);
   } finally {
     w.close();

@@ -187,7 +187,7 @@ func reviewerLogin(k string) string {
 
 func (s *flowState) schedule(now time.Time) {
 	for _, x := range s.Cycles {
-		if _, pending := s.Pending[x.IID]; pending || !x.active() || x.AwaitingDetails {
+		if s.waitingForSync(x.IID) || !x.active() || x.AwaitingDetails {
 			continue
 		}
 		if !now.Before(x.Due) {
@@ -228,7 +228,7 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 		}
 		x := s.Cycles[j.Cycle-1]
 		r := f.byID[x.IID]
-		if _, pending := s.Pending[x.IID]; pending {
+		if s.waitingForSync(x.IID) {
 			continue
 		}
 		manager := strings.HasPrefix(j.Kind, "manager-")
@@ -448,7 +448,7 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 				}
 				if x.active() {
 					active++
-					if _, pending := s.Pending[x.IID]; pending || x.AwaitingDetails {
+					if s.waitingForSync(x.IID) || x.AwaitingDetails {
 						fmt.Fprintf(&list, "#%d · загружается история\n", x.IID)
 						continue
 					}

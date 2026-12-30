@@ -166,9 +166,10 @@
   function openPR(r,edit=false) {
     focusPR=r.iid;
     panel.replaceChildren();
+    $('title').replaceChildren();
+    link($('title'),r);
     if(!dialog.open)dialog.showModal();
-    dialog.scrollTop=0;
-    link(el(panel,'h2'),r);
+    panel.scrollTop=0;
     const info=el(panel,'div');person(info,r.author_login);
     el(panel,'p',r.Source+' → '+r.Target+' · '+statuses[r.Status]+'\nСоздан '+date(r.created_at));
     el(panel,'div').dataset.iid=r.iid;tick();
@@ -265,8 +266,9 @@
   }
   $('config').onclick=()=>{
     focusPR=null;
+    $('title').textContent='Параметры проекта';
     panel.replaceChildren();dialog.showModal();
-    el(panel,'h2','Параметры проекта');
+    panel.scrollTop=0;
     const cfg=structuredClone(board.Config);
     function field(title,obj,key) {
       const n=el(el(panel,'label',title),'input');n.type='number';n.value=obj[key];

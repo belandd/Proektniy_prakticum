@@ -94,14 +94,17 @@
     );
   };
   const modal = el(root, "dialog", null, "flow-modal"),
-    close = button(modal, "Закрыть", () => modal.close()),
+    modalHeader = div(modal, "pr-dialog-header"),
+    modalTitle = el(modalHeader, "h2"),
     panel = div(modal, "flow-panel");
+  modalTitle.id = "flow-title";
+  button(modalHeader, "Закрыть", () => modal.close());
   function open(t) {
     panel.replaceChildren();
-    el(panel, "h2", t).id = "flow-title";
+    modalTitle.textContent = t;
     modal.classList.remove("flow-wide");
     if (!modal.open) modal.showModal();
-    modal.scrollTop = 0;
+    panel.scrollTop = 0;
     return panel;
   }
   modal.addEventListener("close", () => {
@@ -203,6 +206,7 @@
     return res;
   }
   async function load() {
+    closePicker();
     const id = ++seq;
     editing = false;
     try {
@@ -338,18 +342,18 @@
       if (hasFilters()) button(empty, "Сбросить фильтры", resetFilters);
       return;
     }
+    const queue = mode === "queue";
+    list.classList.toggle("flow-queue", queue);
     const heading = div(list, "pr-row flow-columns");
-    for (const label of [
-      "Pull Request",
-      "Изменения",
-      mode === "queue"
-        ? "Рекомендации"
-        : mode === "active"
-          ? "Проверяющий и срок"
-          : "Результат",
-      "",
-    ])
-      el(heading, "span", label);
+    el(heading, "span", "Pull Request");
+    el(heading, "span", "Изменения");
+    if (!queue)
+      el(
+        heading,
+        "span",
+        mode === "active" ? "Проверяющий и срок" : "Результат",
+      );
+    el(heading, "span", "");
     for (const r of b.Rows) {
       const row = el(list, "article", null, "pr-row"),
         info = div(row, "flow-info"),
@@ -384,32 +388,11 @@
           (s.Languages || []).slice(0, 3).join(", ") || "Нет данных",
         ).title = (s.Languages || []).join(", ");
       } else small(stats, "Файлы загружаются");
-      const who = div(row, "flow-info");
+      const who = queue ? stats : div(row, "flow-info");
       if (r.Confirming) el(who, "span", "Сверка с GitHub", "pr-tag attention");
       else if (r.NeedsSync)
         el(who, "span", "Неполные данные", "pr-tag attention");
-      if (mode === "queue") {
-        for (const c of r.Choices || []) {
-          const candidate = div(who, "flow-candidate");
-          el(candidate, "span", "@" + c.Login);
-          el(candidate, "b", Math.round(c.Score) + "/100");
-          candidate.title =
-            "Компетенции " +
-            Math.round(c.Skill) +
-            "% · после назначения " +
-            c.After +
-            " ед.";
-        }
-        if (!r.Choices?.length && !r.NeedsSync && !r.Confirming)
-          small(
-            who,
-            r.Reasons?.filter((x) => x !== "Автор PR")
-              .slice(0, 2)
-              .join(" · ") ||
-              r.Reasons?.[0] ||
-              "Нет данных о кандидатах",
-          );
-      } else {
+      if (!queue) {
         for (const team of r.Teams || [])
           small(who, "Команда GitHub · " + team);
         for (const x of r.Cycles || []) cycle(who, x);
@@ -422,12 +405,8 @@
       }
       const bar = div(row, "flow-row-actions");
       const chooseReady = mode === "queue" && !r.Confirming && !r.NeedsSync;
-      button(
-        bar,
-        chooseReady ? "Назначить проверяющего" : "Подробнее",
-        () => detail(r),
-        chooseReady ? "btn btn-outline" : "pr-text",
-      );
+      if (chooseReady) reviewerPicker(bar, r);
+      button(bar, "Подробнее", () => detail(r), "pr-text");
       if (admin && b.GitHub && (r.NeedsSync || r.Confirming))
         button(bar, "Обновить #" + r.IID, () => sync(r.IID), "pr-text");
     }
@@ -671,11 +650,12 @@
         );
       if (dev) continue;
       let bar = div(part);
-      if (!r.NeedsSync && r.Tab !== "draft")
-        button(bar, "Переназначить", () =>
-          choose(open("Переназначить #" + r.IID), r, b, x),
-        );
-      if (b.Policy.Telegram) button(bar, "Напомнить", () => cmd("remind"));
+      if (!r.NeedsSync && r.Tab !== "draft") {
+        reviewerPicker(bar, r, x);
+        overridePicker(part, r, b, x);
+      }
+      if (b.Policy.Telegram && !r.NeedsSync)
+        button(bar, "Напомнить", () => cmd("remind"));
       button(
         bar,
         "Отменить назначение",
@@ -693,7 +673,15 @@
         });
       }
     }
-    if (r.Tab === "queue" && !r.NeedsSync && !r.Confirming) choose(p, r, b);
+    if (r.Tab === "queue") {
+      overridePicker(p, r, b);
+      const excluded = (r.Choices || []).filter((c) => c.Reason);
+      if (excluded.length) {
+        const info = el(p, "details");
+        el(info, "summary", "Почему недоступны некоторые разработчики");
+        for (const c of excluded) small(info, "@" + c.Login + " · " + c.Reason);
+      }
+    }
     if (!dev) {
       el(p, "h3", "История");
       for (let h of r.History || [])
@@ -703,17 +691,106 @@
         );
     }
   }
-  function choose(p, r, b, old) {
+  let picker;
+  function closePicker() {
+    if (!picker) return;
+    picker.trigger.setAttribute("aria-expanded", "false");
+    picker.trigger.removeAttribute("aria-controls");
+    picker.menu.remove();
+    picker = null;
+  }
+  document.addEventListener("click", (event) => {
+    if (picker && !event.composedPath().includes(picker.wrap)) closePicker();
+  });
+  document.addEventListener("focusin", (event) => {
+    if (picker && !picker.wrap.contains(event.target)) closePicker();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (picker && event.key === "Escape") {
+      event.preventDefault();
+      const { trigger } = picker;
+      closePicker();
+      trigger.focus();
+    }
+  });
+  modal.addEventListener("close", () => {
+    if (picker && modal.contains(picker.wrap)) closePicker();
+  });
+  function overridePicker(parent, row, b, old) {
+    if (
+      !admin ||
+      row.NeedsSync ||
+      row.Confirming ||
+      !row.Choices?.some((c) => c.Full)
+    )
+      return;
+    const section = el(parent, "details");
+    el(section, "summary", "Превышение лимита");
+    section.open = !b.Policy.HideFull;
+    reviewerPicker(section, row, old, true);
+  }
+  function reviewerPicker(bar, row, old, override = false) {
+    const wrap = div(bar, "flow-picker");
+    // Keep the trigger usable while fetching so a second click can dismiss it.
+    const trigger = el(
+      wrap,
+      "button",
+      override
+        ? "Выбрать сверх лимита"
+        : old
+          ? "Переназначить"
+          : "Назначить проверяющего",
+      "btn btn-outline",
+    );
+    trigger.type = "button";
+    trigger.setAttribute("aria-expanded", "false");
+    trigger.onclick = async () => {
+      if (picker?.wrap === wrap) return closePicker();
+      closePicker();
+      const menu = div(wrap, "flow-menu");
+      menu.id = "flow-reviewers";
+      trigger.setAttribute("aria-controls", menu.id);
+      trigger.setAttribute("aria-expanded", "true");
+      picker = { wrap, trigger, menu };
+      small(menu, "Загружаю список…");
+      try {
+        const b = await api({ View: "list", Tab: row.Tab, IID: row.IID });
+        if (picker?.menu !== menu) return;
+        const r = b.Rows?.[0];
+        menu.replaceChildren();
+        if (
+          !r ||
+          r.Tab !== row.Tab ||
+          r.NeedsSync ||
+          r.Confirming ||
+          (old && !r.Cycles?.some((x) => x.ID === old.ID && !x.Result))
+        ) {
+          small(menu, "Состояние PR изменилось. Обновите список.");
+          button(menu, "Обновить список", load, "pr-text");
+          return;
+        }
+        choose(menu, r, b, old, override);
+      } catch (e) {
+        menu.replaceChildren();
+        small(menu, e.message);
+      }
+      menu.scrollIntoView?.({ block: "nearest" });
+    };
+  }
+  function choose(p, r, b, old, override) {
     const cfg = b.Policy,
       form = { Hours: cfg.Hours, Comment: "", Search: "" };
-    el(p, "h3", "Выбор проверяющего");
-    small(
-      p,
-      "При разнице компетенций до " +
-        cfg.Gap +
-        " п. п. выше в списке тот, у кого меньше относительная нагрузка.",
+    const search = field(p, "", form, "Search", "search");
+    search.placeholder = "Имя или GitHub";
+    search.setAttribute("aria-label", "Имя или GitHub");
+    const items = div(p, "flow-options");
+    const options = el(p, "details");
+    const planned = el(
+      options,
+      "summary",
+      "Срок и комментарий · " + cfg.Hours + " ч",
     );
-    let inputs = div(p, "flow-choice-inputs");
+    const inputs = div(options, "flow-choice-inputs");
     let hours = field(
       inputs,
       cfg.Work ? "Срок, рабочих ч" : "Срок, ч",
@@ -725,13 +802,16 @@
     hours.max = "720";
     hours.step = "1";
     hours.required = true;
-    const planned = small(p, "Ожидаемый дедлайн · " + date(b.PlannedDue));
+    const deadline = small(
+      options,
+      "Ожидаемый дедлайн · " + date(b.PlannedDue),
+    );
     let request = 0;
     hours.onchange = async () => {
       try {
         const id = ++request;
         items.replaceChildren();
-        planned.textContent = "";
+        deadline.textContent = "";
         if (!hours.reportValidity()) return;
         small(items, "Пересчитываю доступность…");
         const fresh = await api({
@@ -741,10 +821,16 @@
           Hours: form.Hours,
         });
         if (id !== request) return;
-        if (!fresh.Rows?.length || fresh.Rows[0].Confirming)
+        if (
+          !fresh.Rows?.length ||
+          fresh.Rows[0].Tab !== r.Tab ||
+          fresh.Rows[0].NeedsSync ||
+          fresh.Rows[0].Confirming
+        )
           throw Error("Состояние PR изменилось. Откройте его ещё раз.");
         b = fresh;
-        planned.textContent = "Ожидаемый дедлайн · " + date(b.PlannedDue);
+        planned.textContent = "Срок и комментарий · " + form.Hours + " ч";
+        deadline.textContent = "Ожидаемый дедлайн · " + date(b.PlannedDue);
         r = fresh.Rows[0];
         draw();
       } catch (e) {
@@ -752,128 +838,149 @@
       }
     };
     field(inputs, "Комментарий проверяющему", form, "Comment").maxLength = 1000;
-    let search = field(inputs, "Имя или GitHub", form, "Search", "search");
-    let all = false,
-      items = div(p, "flow-list");
     function draw() {
       items.replaceChildren();
-      let candidates = (r.Choices || []).filter((c) =>
+      const available = (r.Choices || []).filter((c) =>
+        override ? b.Role === "admin" && c.Full : !c.Reason,
+      );
+      const match = (c) =>
         (c.Login + " " + b.People[c.Login].Name)
           .toLowerCase()
-          .includes(form.Search.toLowerCase()),
-      );
-      let top = candidates.filter((c) => !c.Reason).slice(0, cfg.Top);
-      if (!cfg.HideFull) top.push(...candidates.filter((c) => c.Full));
-      if (!top.length)
+          .includes(form.Search.trim().replace(/^@/, "").toLowerCase());
+      const candidates = available.filter(match);
+      search.parentElement.hidden = available.length <= 5 && !form.Search;
+      if (!candidates.length) {
+        const reasons = [
+          ...new Set(
+            (r.Choices || [])
+              .map((c) => c.Reason)
+              .filter((t) => t && t !== "Автор PR"),
+          ),
+        ];
         small(
           items,
-          [...new Set(candidates.map((c) => c.Reason))].join(" · ") ||
-            "Нет данных о разработчиках",
+          available.length
+            ? "Никого не нашли"
+            : override
+              ? "Нет кандидатов сверх лимита"
+              : "Нет доступных проверяющих" +
+                (reasons.length ? " · " + reasons.join(" · ") : ""),
         );
-      for (const c of all || form.Search ? candidates : top) {
-        const w = b.People[c.Login],
-          part = box(items);
-        part.classList.add("flow-choice");
-        const header = div(part, "flow-person");
-        avatar(header, c.Login, w.Name);
-        el(
-          header,
-          "strong",
-          w.Name +
-            " · @" +
-            c.Login +
-            (c.Previous ? " · Предыдущий ревьюер" : ""),
-        );
-        small(
-          part,
-          "Рейтинг " +
-            c.Score.toFixed(1) +
-            "/100 · компетенции " +
-            c.Skill.toFixed(1) +
-            "%",
-        ).title =
-          "Файлы, стек, репозиторий, ревью, ёмкость, баланс · " +
-          c.Parts.map((v) => Math.round(v * 100) + "%").join(" / ");
-        small(
-          part,
-          "Знакомых файлов " +
-            c.Files +
-            " из " +
-            r.Size.Files +
-            " · знакомых каталогов " +
-            c.Modules +
-            " · аналогичных ревью " +
-            c.Reviews,
-        );
-        small(
-          part,
-          "Активных " +
-            w.Active +
-            "/" +
-            w.Count +
-            " · нагрузка " +
-            w.Load +
-            "/" +
-            w.Limit +
-            " → " +
-            c.After +
-            " · 7/30 дней " +
-            w.Week +
-            "/" +
-            w.Month +
-            " · просрочено " +
-            w.Late,
-        );
-        small(part, "Telegram · " + w.Connection);
-        if (c.Parts[1] > 0 || c.Parts[4] > 0.5) {
-          const reasons = [];
-          if (c.Parts[1] > 0)
-            reasons.push(
-              "Опыт работы с " + Math.round(c.Parts[1] * 100) + "% языков PR",
-            );
-          if (c.Parts[4] > 0.5)
-            reasons.push("После назначения свободно больше половины ёмкости");
-          small(part, reasons.join(" · "));
-        }
-        if (c.Reason) el(part, "p", c.Reason, "pr-tag late");
-        if (c.Reason && !(admin && c.Full)) continue;
-        primary(part, "Назначить", async () => {
-          if (!hours.reportValidity()) return;
-          const Reason = c.Full
-            ? prompt("Лимит будет превышен. Укажите причину")
-            : "";
-          if (c.Full && !Reason?.trim()) return;
-          if (
-            confirm(
-              "Назначить @" +
-                c.Login +
-                " на #" +
-                r.IID +
-                " " +
-                (b.GitHub ? "в GitHub" : "локально") +
-                "?",
-            )
-          )
-            await mutate({
-              Action: "assign",
-              IID: r.IID,
-              Cycle: old?.ID,
-              Login: c.Login,
-              Hours: form.Hours,
-              Comment: form.Comment,
-              Reason,
-            });
-        });
       }
+      for (const c of candidates) addCandidate(items, c);
+    }
+    function addCandidate(container, c) {
+      const w = b.People[c.Login],
+        option = el(container, "details", null, "flow-choice");
+      option.name = "reviewer";
+      const header = el(option, "summary", null, "flow-person");
+      avatar(header, c.Login, w.Name);
+      const name = el(header, "span", w.Name || "@" + c.Login);
+      small(
+        name,
+        (w.Name ? "@" + c.Login + " · " : "") +
+          "нагрузка " +
+          w.Load +
+          "/" +
+          w.Limit,
+      );
+      el(header, "b", Math.round(c.Score) + "/100");
+      const part = div(option, "flow-reasons");
+      const explanation = el(part, "details");
+      el(explanation, "summary", "Почему рекомендован");
+
+      if (c.Previous) small(explanation, "Предыдущий ревьюер");
+      small(
+        explanation,
+        "Рейтинг " +
+          c.Score.toFixed(1) +
+          "/100 · компетенции " +
+          c.Skill.toFixed(1) +
+          "%",
+      ).title =
+        "Файлы, стек, репозиторий, ревью, ёмкость, баланс · " +
+        c.Parts.map((v) => Math.round(v * 100) + "%").join(" / ");
+      small(
+        explanation,
+        "Знакомых файлов " +
+          c.Files +
+          " из " +
+          r.Size.Files +
+          " · знакомых каталогов " +
+          c.Modules +
+          " · аналогичных ревью " +
+          c.Reviews,
+      );
+      small(
+        explanation,
+        "Активных " +
+          w.Active +
+          "/" +
+          w.Count +
+          " · нагрузка " +
+          w.Load +
+          "/" +
+          w.Limit +
+          " → " +
+          c.After +
+          " · 7/30 дней " +
+          w.Week +
+          "/" +
+          w.Month +
+          " · просрочено " +
+          w.Late,
+      );
+      small(explanation, "Telegram · " + w.Connection);
+      if (c.Parts[1] > 0 || c.Parts[4] > 0.5) {
+        const reasons = [];
+        if (c.Parts[1] > 0)
+          reasons.push(
+            "Опыт работы с " + Math.round(c.Parts[1] * 100) + "% языков PR",
+          );
+        if (c.Parts[4] > 0.5)
+          reasons.push("После назначения свободно больше половины ёмкости");
+        small(explanation, reasons.join(" · "));
+      }
+      small(
+        part,
+        "После назначения " +
+          c.After +
+          " из " +
+          w.Limit +
+          " ед. · " +
+          date(b.PlannedDue),
+      );
+      if (c.Reason) el(part, "p", c.Reason, "pr-tag late");
+      if (c.Full)
+        field(part, "Причина превышения лимита", {}, "Reason").required = true;
+      primary(
+        part,
+        "Назначить @" +
+          c.Login +
+          " на #" +
+          r.IID +
+          (b.GitHub ? " в GitHub" : " локально"),
+        async () => {
+          if (!hours.reportValidity()) return;
+          const reason = part.querySelector("input");
+          if (reason && !reason.value.trim()) {
+            reason.focus();
+            throw Error("Укажите причину превышения лимита");
+          }
+          const Reason = reason?.value || "";
+          await mutate({
+            Action: "assign",
+            IID: r.IID,
+            Cycle: old?.ID,
+            Login: c.Login,
+            Hours: form.Hours,
+            Comment: form.Comment,
+            Reason,
+          });
+        },
+      );
     }
     search.addEventListener("input", draw);
-    const showAll = button(p, "Показать всех разработчиков", () => {
-      all = !all;
-      showAll.textContent = all
-        ? "Только рекомендации"
-        : "Показать всех разработчиков";
-      draw();
-    });
     draw();
   }
   const columns = {
@@ -997,11 +1104,27 @@
       ])
         d[k] = w[k];
     if (status) d.Status = status;
+    const actions = p;
     if (admin) {
-      field(p, "Имя и фамилия", d, "Name");
-      field(p, "GitHub username", d, "Login").disabled = !!w;
-      field(p, "Telegram username", d, "Telegram");
-      field(p, "Команда", d, "Team");
+      const name = field(p, "Имя и фамилия", d, "Name");
+      const login = field(p, "GitHub username", d, "Login");
+      login.disabled = !!w;
+      if (!w) {
+        name.required = login.required = true;
+        name.focus();
+        login.placeholder = "Логин без @";
+      }
+      field(
+        p,
+        w ? "Telegram username" : "Telegram (необязательно)",
+        d,
+        "Telegram",
+      );
+      field(p, w ? "Команда" : "Команда (необязательно)", d, "Team");
+      if (!w) {
+        p = el(p, "details");
+        el(p, "summary", "Доступ, лимиты и статус");
+      }
       field(p, "Логин TeamPulse", d, "User");
       field(p, "Права в проекте", d, "Role", "", {
         "": "Разработчик",
@@ -1087,7 +1210,12 @@
           }
         });
       }
-      primary(p, "Сохранить", async () => {
+      primary(actions, "Сохранить", async () => {
+        if (!w) {
+          for (const input of actions.querySelectorAll("input[required]"))
+            if (!input.reportValidity()) return;
+          d.Login = d.Login.trim().replace(/^@/, "").toLowerCase();
+        }
         let Keep = false;
         if (
           w?.Active &&
@@ -1128,7 +1256,8 @@
           )
         )
           return;
-        await mutate({ Action: "member", Member: d, Create: !w, Keep });
+        await mutate({ Action: "member", Member: d, Create: !w, Keep }, !w);
+        if (!w && modal.open) await people(d.Login);
       });
     }
     if (w && !w.Saved && admin)
@@ -1174,7 +1303,7 @@
       .map((key) => parts.find((p) => p.type === key).value)
       .join("-");
   }
-  async function people() {
+  async function people(added = "") {
     const report = await api({ View: "analytics" });
     board.People = report.People;
     const p = open(dev ? "Моя статистика" : "Разработчики"),
@@ -1183,7 +1312,6 @@
     modal.classList.toggle("flow-wide", !dev);
     if (admin) {
       const bar = div(p);
-      primary(bar, "Добавить разработчика", () => profile());
       button(bar, "Импортировать CSV", upload);
       button(bar, "Экспортировать CSV", () => download(false));
       button(bar, "Скачать шаблон", () => download(true));
@@ -1295,7 +1423,9 @@
         n ? Math.round((total(measured, "OnTime") * 100) / n) + "%" : "—",
       );
       metric("Продления", (report.ExtensionDates || []).filter(within).length);
-      if (n !== done.length || !n)
+      if (!done.length)
+        small(insight, "За выбранный период нет завершённых ревью.");
+      else if (n !== done.length)
         small(
           insight,
           "Срок известен для " +
@@ -1349,6 +1479,11 @@
               ? a.Name.localeCompare(b.Name, "ru")
               : b[opts.sort] - a[opts.sort]) || a.Login.localeCompare(b.Login),
         );
+      if (!dev) {
+        const heading = div(out, "pr-flex flow-team-heading");
+        el(heading, "h3", "Нагрузка и распределение ревью");
+        if (admin) primary(heading, "Добавить", () => profile());
+      }
       if (!shown.length) {
         el(
           out,
@@ -1384,7 +1519,6 @@
         );
         return;
       }
-      el(out, "h3", "Нагрузка и распределение ревью");
       small(
         out,
         "Цвет показывает текущую нагрузку. Синие полосы сравнивают объём завершённых ревью за выбранный период в единицах сложности.",
@@ -1405,6 +1539,7 @@
         const person = div(who, "flow-person");
         avatar(person, w.Login, w.Name);
         button(person, w.Name, () => profile(w), "pr-text");
+        if (w.Login === added) row.classList.add("flow-added");
         small(who, "@" + w.Login + (w.Team ? " · " + w.Team : ""));
         small(
           who,
@@ -1466,6 +1601,12 @@
     }
     form.addEventListener("input", draw);
     draw();
+    const newRow = out.querySelector(".flow-added");
+    if (newRow) {
+      newRow.querySelector("button").focus({ preventScroll: true });
+      newRow.scrollIntoView?.({ block: "center" });
+    }
+    added = "";
   }
   async function settings() {
     const data = await api({ View: "settings" });
@@ -1585,6 +1726,7 @@
     if (
       !document.hidden &&
       !modal.open &&
+      !picker &&
       !root.closest("[hidden]") &&
       !editing &&
       !filters.contains(document.activeElement)

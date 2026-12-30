@@ -133,7 +133,7 @@ func (s *flowState) nextRun(now time.Time) time.Time {
 		}
 	}
 	for _, x := range s.Cycles {
-		if _, pending := s.Pending[x.IID]; pending || !x.active() || x.AwaitingDetails || x.Late {
+		if s.waitingForSync(x.IID) || !x.active() || x.AwaitingDetails || x.Late {
 			continue
 		}
 		earlier(x.Due)
@@ -143,7 +143,7 @@ func (s *flowState) nextRun(now time.Time) time.Time {
 	}
 	if botReady() && s.Policy.Telegram {
 		for _, j := range s.Jobs {
-			if _, pending := s.Pending[s.Cycles[j.Cycle-1].IID]; j.Done || pending {
+			if j.Done || s.waitingForSync(s.Cycles[j.Cycle-1].IID) {
 				continue
 			}
 			if d := s.Members[j.Recipient]; d != nil && d.Chat != 0 && d.Chat == d.TGUser && d.Status != "fired" {

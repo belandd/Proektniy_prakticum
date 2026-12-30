@@ -38,13 +38,14 @@ func (x *Cycle) active() bool { return x.Result == "" }
 func (x *Cycle) done() bool   { return isReview(x.Result) }
 
 type flowState struct {
-	BotRetryAt time.Time
-	Pending    map[int]reviewIntent
-	Policy     ReviewPolicy
-	Members    map[string]*Member
-	Cycles     []*Cycle
-	Events     []FlowEvent
-	Jobs       []*notice
+	missingTimeline map[int]bool // Derived from the current GitHub snapshot, never persisted.
+	BotRetryAt      time.Time
+	Pending         map[int]reviewIntent
+	Policy          ReviewPolicy
+	Members         map[string]*Member
+	Cycles          []*Cycle
+	Events          []FlowEvent
+	Jobs            []*notice
 }
 
 func newFlow() *flowState {
@@ -70,9 +71,13 @@ func (s *flowState) remaining(login string, t time.Time, c ReviewPolicy) int {
 	}
 	return max(0, n)
 }
+func (s *flowState) waitingForSync(iid int) bool {
+	_, pending := s.Pending[iid]
+	return pending || s.missingTimeline[iid]
+}
+
 func (s *flowState) canExtend(x *Cycle, who string, now time.Time) bool {
-	_, pending := s.Pending[x.IID]
-	return !pending && who == x.Login && x.active() && !x.AwaitingDetails && now.Before(x.Due) && len(x.Extensions) < x.Terms.PerPR && s.remaining(who, now, x.Terms) > 0
+	return !s.waitingForSync(x.IID) && who == x.Login && x.active() && !x.AwaitingDetails && now.Before(x.Due) && len(x.Extensions) < x.Terms.PerPR && s.remaining(who, now, x.Terms) > 0
 }
 
 func (s *flowState) extend(x *Cycle, who string, now, expected time.Time) error {
@@ -124,6 +129,7 @@ type flowBoard struct {
 	Link, Message                   string
 	Preview                         []ImportRow
 	Stats                           []Completion
+	snapshot                        *reviewSnapshot
 	state                           *flowState
 	meta                            domain.PullCache
 	index                           reviewIndex
@@ -197,6 +203,19 @@ func (a *App) reviewSnapshot(ctx context.Context, id int64) (*reviewSnapshot, er
 	}
 	return snap, nil
 }
+
+// The assignment trigger increments generation once. Any intervening sync
+// advances it further, so the next read will reload the changed PRs.
+func (a *App) cacheAssignment(id int64, current *reviewSnapshot, entry domain.Assignment) {
+	if current == nil || current.generation == 0 {
+		return
+	}
+	next := *current
+	next.generation++
+	next.audit = append(slices.Clip(current.audit), entry)
+	a.reviewSnapshots.CompareAndSwap(id, current, &next)
+}
+
 func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now time.Time) (*flowBoard, error) {
 	snapshot, e := a.reviewSnapshot(ctx, p.ID)
 	if e != nil {
@@ -204,7 +223,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 	}
 	pulls, audit, cfg, m := snapshot.pulls, snapshot.audit, snapshot.cfg, snapshot.meta
 	github := p.Provider != domain.ProviderT1Code && provider.NewGitHub(p.RepoURL, "") != nil
-	f := &flowBoard{Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: botReady(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
+	f := &flowBoard{snapshot: snapshot, Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: botReady(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
 	if github && m.AccessError != "" {
 		f.Warning += " · Участники GitHub. " + m.AccessError
 	}
@@ -263,7 +282,11 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 			last[v.IID] = v
 		}
 	}
+	s.missingTimeline = make(map[int]bool)
 	for _, pr := range pulls {
+		if github && !pr.EventsOK {
+			s.missingTimeline[pr.IID] = true
+		}
 		r := &FlowRow{Teams: pr.RemoteTeams, NeedsSync: !pr.EventsOK || !pr.FilesOK || pr.MissingCommits, IID: pr.IID, Title: pr.Title, URL: pr.URL, Author: pr.AuthorLogin, Created: pr.CreatedAt, State: pr.State, Size: s.Policy.size(pr), pr: pr, assigned: pr.Remote, expectedRemote: pr.Remote}
 		if v, ok := last[r.IID]; ok && (v.Mode == "local" || v.At.After(pr.Fetched)) {
 			r.assigned = v.After
@@ -303,7 +326,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 			}
 			w.Active++
 			w.Load += x.Units
-			if !x.AwaitingDetails && !now.Before(x.Due) {
+			if !x.AwaitingDetails && !s.waitingForSync(x.IID) && !now.Before(x.Due) {
 				w.Late++
 				if x.Verified {
 					w.Violations++

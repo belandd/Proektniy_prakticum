@@ -163,3 +163,40 @@ func TestOptionalCommentsAndPreservedDeadline(t *testing.T) {
 		t.Fatal("comment setting on existing assignment")
 	}
 }
+
+func TestReviewTimersPauseWhileGitHubTimelineMissing(t *testing.T) {
+	a, p := reviewFixture(t, 1)
+	p.RepoURL = "https://github.com/example/repo"
+	ctx := t.Context()
+	rows, _, _, meta, err := a.Store.Pulls(ctx, p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr := rows[0]
+	now := time.Now().UTC()
+	pr.Remote = []string{"a"}
+	pr.Fetched = now
+	s := newFlow()
+	refresh := func(complete bool) {
+		pr.EventsOK = complete
+		if err := a.Store.SavePulls(ctx, p.ID, rows, meta); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.loadBoard(ctx, p, s, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh(true)
+	x := s.Cycles[0]
+	due := x.Due
+	refresh(false)
+	s.schedule(due)
+	if x.Late || s.canExtend(x, "a", now) {
+		t.Fatal("acted on an incomplete timeline")
+	}
+	refresh(true)
+	s.schedule(due)
+	if !x.Late || !x.Due.Equal(due) {
+		t.Fatal("timer did not resume with original deadline")
+	}
+}

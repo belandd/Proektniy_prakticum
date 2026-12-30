@@ -35,7 +35,10 @@
 <h2 id="pr-heading"></h2><div id="pr-list"></div>
 </details>
 </section>
-<dialog id="pr-detail" aria-label="Подробности"><button class="btn btn-outline" id="pr-close">Закрыть</button><div id="pr-content"></div></dialog>
+<dialog id="pr-detail" aria-labelledby="pr-title">
+<div class="pr-dialog-header"><h2 id="pr-title"></h2><button class="btn btn-outline" id="pr-close">Закрыть</button></div>
+<div id="pr-content"></div>
+</dialog>
 </div>
 <section class="graph tree-view" data-name="{{.Project.Name}}" data-endpoint="/api/projects/{{.Project.ID}}/graph">
 <div id="pr-focus" hidden><button class="btn btn-outline">← К очереди</button> <strong></strong><p>Синий — автор · Фиолетовый — назначен · Зелёный — рекомендован · Оранжевый — нет знакомых кандидатов</p></div>

@@ -168,3 +168,31 @@ func BenchmarkReviewPage(b *testing.B) {
 		b.ReportMetric(float64(len(body)), "response-bytes")
 	}
 }
+
+func TestAssignmentReusesPullSnapshotUntilSync(t *testing.T) {
+	a, p := reviewFixture(t, 1)
+	ctx := t.Context()
+	read := func() *reviewSnapshot {
+		s, err := a.reviewSnapshot(ctx, p.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := read()
+	if _, err := a.ReviewFlow(ctx, p, "owner", true, FlowRequest{Action: "assign", IID: 1, Login: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	after := read()
+	if len(before.audit) != 0 || len(after.audit) != 1 || before.pulls[0] != after.pulls[0] {
+		t.Fatal("assignment should only replace the audit log")
+	}
+	pr := *after.pulls[0]
+	pr.Title = "updated"
+	if err := a.Store.SavePulls(ctx, p.ID, []*domain.Pull{&pr}, after.meta); err != nil {
+		t.Fatal(err)
+	}
+	if fresh := read(); fresh.pulls[0].Title != pr.Title || len(fresh.audit) != 1 {
+		t.Fatal("stale snapshot after sync")
+	}
+}

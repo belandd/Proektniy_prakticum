@@ -428,6 +428,9 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 			x.Technical = false
 			s.enqueue(x, "deadline", now)
 		case "remind":
+			if s.waitingForSync(x.IID) {
+				return nil, invalid("обновите историю PR перед напоминанием")
+			}
 			s.enqueue(x, "manual", now)
 			s.logFor(now, x.IID, user, x.Login, "Запрошено напоминание")
 		case "verify":
@@ -446,6 +449,9 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 	if write {
 		if e = a.Store.SaveFlow(context.WithoutCancel(ctx), p.ID, v, s, entry); e != nil {
 			return nil, e
+		}
+		if entry != nil {
+			a.cacheAssignment(p.ID, f.snapshot, *entry)
 		}
 	}
 	return &flowBoard{Message: f.Message, Link: f.Link, Preview: f.Preview}, nil
