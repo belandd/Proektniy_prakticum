@@ -116,6 +116,7 @@ type FlowRow struct {
 	assigned                                 []string
 }
 type flowBoard struct {
+	messages                        map[string]string
 	PlannedDue                      time.Time
 	Webhook                         bool
 	Scarce                          map[string]int
@@ -231,7 +232,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 	}
 	pulls, audit, cfg, m := snapshot.pulls, snapshot.audit, snapshot.cfg, snapshot.meta
 	github := p.Provider != domain.ProviderT1Code && provider.NewGitHub(p.RepoURL, "") != nil
-	f := &flowBoard{snapshot: snapshot, Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: s.bot().ready(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
+	f := &flowBoard{messages: p.ReviewMessages, snapshot: snapshot, Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: s.bot().ready(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
 	if github && m.AccessError != "" {
 		f.Warning += " · Участники GitHub. " + m.AccessError
 	}

@@ -32,7 +32,7 @@ func parseFilter(r *http.Request) (Filter, domain.Period, error) {
 }
 
 func parseDashboardFilter(q url.Values, authorID int64) (Filter, domain.Period, error) {
-	f := Filter{Presets: []int{7, 30, 90, 180, 365}}
+	f := Filter{Presets: []int{7, 30, 84, 90, 180, 365}}
 	now := time.Now()
 	var p domain.Period
 	var err error

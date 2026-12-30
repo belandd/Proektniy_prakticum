@@ -3,7 +3,10 @@ package web
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"teampulse/internal/app"
 	"teampulse/internal/domain"
@@ -11,6 +14,9 @@ import (
 )
 
 type settingsView struct {
+	Colors        []statusColor
+	Notifications []notification
+	Variables     []string
 	Base
 	Form     app.ProjectInput
 	Telegram app.TelegramSettings
@@ -47,7 +53,7 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, p *doma
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	v := settingsView{Telegram: bot, Base: h.base(r, "Настройки — "+p.Name), Form: form, Authors: authors, Teams: teams,
+	v := settingsView{Colors: statusColors, Notifications: notifications, Variables: messageVariables, Telegram: bot, Base: h.base(r, "Настройки — "+p.Name), Form: form, Authors: authors, Teams: teams,
 		Members: map[int64]map[int64]bool{}}
 	for _, t := range teams {
 		v.Members[t.ID] = map[int64]bool{}
@@ -155,4 +161,65 @@ func (h *Handler) mergeAuthors(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	redirect(w, r, fmt.Sprintf("/projects/%d/settings", p.ID), "merged")
+}
+
+type statusColor struct{ Key, Title, Default string }
+
+var statusColors = []statusColor{
+	{"planned", "В планах", "#95A9B8"}, {"active", "В работе", "#1DAFF7"},
+	{"review", "На ревью", "#E3A346"}, {"done", "Готово", "#4FBEA8"},
+}
+
+type notification struct{ Key, Title string }
+
+var notifications = []notification{
+	{"assign", "Назначение на ревью"}, {"change", "Переназначение"}, {"soon", "Напоминание о сроке"},
+	{"manual", "Напоминание менеджера"}, {"late", "Просрочка"}, {"extended", "Продление"},
+	{"deadline", "Изменение срока"}, {"cancel", "Отмена назначения"},
+}
+var messageVariables = []string{"pr_number", "pr_title", "project", "author", "reviewer", "deadline", "pr_url"}
+var hexColor = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
+
+func (h *Handler) savePreferences(w http.ResponseWriter, r *http.Request) {
+	p, ok := h.project(w, r)
+	if !ok {
+		return
+	}
+	group := r.PostFormValue("group")
+	values := map[string]string{}
+	switch group {
+	case "colors":
+		for _, c := range statusColors {
+			v := r.PostFormValue(c.Key)
+			if !hexColor.MatchString(v) {
+				h.errorPage(w, r, 400, "Укажите цвет в формате #RRGGBB.")
+				return
+			}
+			values[c.Key] = v
+		}
+	case "messages":
+		for _, n := range notifications {
+			v := strings.TrimSpace(strings.ReplaceAll(r.PostFormValue(n.Key), "\r\n", "\n"))
+			if v == "" {
+				continue
+			}
+			rest := v
+			for _, key := range messageVariables {
+				rest = strings.ReplaceAll(rest, "{{"+key+"}}", "")
+			}
+			if strings.Contains(rest, "{{") || strings.Contains(rest, "}}") || utf8.RuneCountInString(v) > 2000 {
+				h.errorPage(w, r, 400, "Проверьте переменные и длину сообщения (до 2000 символов).")
+				return
+			}
+			values[n.Key] = v
+		}
+	default:
+		h.errorPage(w, r, 400, "Неизвестный раздел настроек.")
+		return
+	}
+	if err := h.App.Store.SavePreferences(r.Context(), p.ID, group, values); err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	redirect(w, r, fmt.Sprintf("/projects/%d/settings?msg=saved#%s", p.ID, group), "")
 }

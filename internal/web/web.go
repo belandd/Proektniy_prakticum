@@ -55,6 +55,7 @@ func New(a *app.App, auth *httpx.Auth) (*Handler, error) {
 func (h *Handler) Register(mux *http.ServeMux) {
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServerFS(static))))
+	mux.HandleFunc("GET /home", h.home)
 	mux.HandleFunc("GET /login", h.loginPage)
 	mux.HandleFunc("POST /login", h.login)
 	mux.HandleFunc("GET /register", h.registerPage)
@@ -66,7 +67,16 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	page := func(pattern string, fn http.HandlerFunc) {
 		mux.Handle(pattern, h.Auth.Web(h.owned(fn)))
 	}
-	page("GET /{$}", h.index)
+	projects := h.Auth.Web(http.HandlerFunc(h.index))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("section") || h.Auth.LoggedIn(r) {
+			projects.ServeHTTP(w, r)
+			return
+		}
+		h.home(w, r)
+	})
+	mux.Handle("GET /projects", projects)
+	page("GET /projects/new", h.newProject)
 	page("POST /projects", h.createProject)
 	page("GET /projects/{id}", h.dashboard)
 	mux.Handle("GET /projects/{id}/reviews", h.Auth.Web(http.HandlerFunc(h.reviewPage)))
@@ -83,11 +93,22 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	page("GET /reports/{rid}", h.report)
 	page("GET /projects/{id}/settings", h.settings)
 	page("POST /projects/{id}/settings", h.saveSettings)
+	page("POST /projects/{id}/settings/preferences", h.savePreferences)
 	page("POST /projects/{id}/settings/telegram", h.saveTelegram)
 	page("POST /projects/{id}/delete", h.deleteProject)
 	page("POST /projects/{id}/teams", h.saveTeam)
 	page("POST /projects/{id}/teams/{tid}/delete", h.deleteTeam)
 	page("POST /projects/{id}/authors/merge", h.mergeAuthors)
+}
+
+func (h *Handler) home(w http.ResponseWriter, r *http.Request) {
+	h.render(w, r, http.StatusOK, "home.html", struct {
+		Base
+		SignedIn bool
+	}{
+		Base:     Base{Title: "Аналитика командной разработки"},
+		SignedIn: r.URL.Path == "/home" && h.Auth.LoggedIn(r),
+	})
 }
 
 // assetVersions — короткий хеш содержимого каждого статического файла. Ссылки вида

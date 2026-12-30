@@ -322,3 +322,27 @@ func TestRegistrationRequiresUniquePrivateSender(t *testing.T) {
 		t.Fatal("redirected existing binding")
 	}
 }
+
+func TestCustomReviewMessage(t *testing.T) {
+	var text string
+	botStub(t, func(req *http.Request) (*http.Response, error) {
+		var payload struct{ Text string }
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		text = payload.Text
+		return botResponse(200, `{"ok":true,"result":{}}`)
+	})
+	now := time.Now()
+	s := newFlow()
+	s.Members["vera"] = &Member{Profile: Profile{Login: "vera"}, Chat: 10, TGUser: 10}
+	r := &FlowRow{IID: 42, Title: "Fix {{project}}", Author: "dev", pr: &domain.Pull{}}
+	s.enqueue(s.begin(r, "vera", now, false), "assign", now)
+	f := &flowBoard{byID: map[int]*FlowRow{42: r}, state: s, now: now, Name: "Orbit", messages: map[string]string{"assign": "{{project}} #{{pr_number}} {{pr_title}} @{{author}} → @{{reviewer}}"}}
+	if err := f.deliver(t.Context(), 5, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if text != "Orbit #42 Fix {{project}} @dev → @vera" {
+		t.Fatalf("unexpected text %q", text)
+	}
+}

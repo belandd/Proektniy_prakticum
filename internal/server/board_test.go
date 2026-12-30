@@ -138,7 +138,7 @@ func TestBoardTaskAward(t *testing.T) {
 	}
 	change(http.StatusBadRequest, url.Values{"action": {"card-add"}, "column": {"1"}, "title": {"Ошибка"}, "points": {"-1"}})
 	created := change(http.StatusOK, url.Values{"action": {"card-add"}, "column": {"1"}, "title": {"Проверить импорт"}, "points": {"15"}})
-	if !strings.Contains(created, `class="board-card-points">15 баллов`) {
+	if !strings.Contains(created, `class="board-card-weight" aria-label="Цена: 15 баллов">15<span class="weight-plus" aria-hidden="true">+</span>`) {
 		t.Fatal("открытая карточка не показывает цену")
 	}
 	closeForm := url.Values{"action": {"card-close"}, "card": {"4"}, "column": {"3"}, "title": {"Проверить импорт"}, "points": {"20"}}
@@ -150,7 +150,7 @@ func TestBoardTaskAward(t *testing.T) {
 	}
 	closeForm.Set("author", fmt.Sprint(local[0].AuthorID))
 	body := change(http.StatusOK, closeForm)
-	if !strings.Contains(body, "+20 баллов · Алиса") || !strings.Contains(body, "Задание закрыто, баллы начислены") {
+	if !strings.Contains(body, `aria-label="Начислено 20 баллов · Алиса">20<span class="weight-plus" aria-hidden="true">+</span><span class="weight-author"> · Алиса</span>`) || !strings.Contains(body, "Задание закрыто, баллы начислены") {
 		t.Fatal("доска не показывает начисление")
 	}
 	change(http.StatusConflict, closeForm)
@@ -159,7 +159,10 @@ func TestBoardTaskAward(t *testing.T) {
 		t.Fatalf("цена закрытого задания изменилась: %+v", card)
 	}
 	change(http.StatusOK, url.Values{"action": {"card-delete"}, "card": {"4"}})
-	change(http.StatusOK, url.Values{"action": {"card-add"}, "column": {"1"}, "title": {"Памятка"}, "points": {"0"}})
+	zero := change(http.StatusOK, url.Values{"action": {"card-add"}, "column": {"1"}, "title": {"Памятка"}, "points": {"0"}})
+	if strings.Contains(zero, `class="board-card-weight"`) {
+		t.Fatal("у карточки с нулевой ценой не должно быть метки веса")
+	}
 	change(http.StatusOK, url.Values{"action": {"card-close"}, "card": {"5"}, "column": {"1"}, "title": {"Памятка"}})
 	if err := e.app.Store.MergeAuthors(ctx, projectID, local[1].AuthorID, local[0].AuthorID); err != nil {
 		t.Fatal(err)

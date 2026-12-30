@@ -1,0 +1,121 @@
+/* Проекты и подключение репозитория */
+@media (min-width:1151px) {
+  .topbar-in .brand { letter-spacing:-.04em }
+}
+.catalog-account { position:relative; margin-left:auto }
+.catalog-account summary { list-style:none; font-size:18px; height:46px }
+.catalog-account summary::-webkit-details-marker { display:none }
+.catalog-account>div {
+  position:absolute; top:calc(100% + 10px); right:0; z-index:11; width:230px; max-width:78vw;
+  display:grid; padding:10px; background:var(--bg); border:1px solid var(--line-soft);
+  box-shadow:0 10px 35px #01142514;
+}
+.catalog-account strong { color:var(--muted); font-size:14px; padding:8px 12px; overflow-wrap:anywhere }
+.catalog-account a,.catalog-account button {
+  display:block; width:100%; height:auto; text-align:left; font:inherit; text-decoration:none;
+  padding:8px 12px; border:none; border-radius:0; background:none; cursor:pointer;
+}
+.catalog-account :is(a,button):hover { color:var(--accent-deep); background:var(--surface) }
+.page:has(.catalog-connect) { padding-bottom:0 }
+.trail { line-height:20px }
+.trail a:last-child { color:var(--accent) }
+.catalog-heading { display:flex; gap:32px; align-items:center; justify-content:space-between; margin:44px 0 56px }
+.catalog-heading>div { min-width:0 }
+.catalog-heading .display-xl { line-height:.95 }
+.catalog-heading p { font-size:20px; line-height:1.4; margin-top:24px; max-width:880px }
+.catalog-action { color:var(--accent); border:1.5px solid; font-size:18px; font-weight:400; height:46px; padding-inline:23px }
+.catalog-action:hover { background:var(--accent); color:#fff; border-color:var(--accent) }
+.catalog-selection { margin-bottom:24px }
+.catalog-selection a { margin-left:8px; color:var(--accent-deep) }
+.catalog-filters { margin:0 0 48px; gap:12px }
+.catalog-filters button { padding:5px 12px; line-height:22px; font-weight:500; border:none; background:var(--line-soft) }
+.catalog-filters [aria-pressed=true] { background:var(--accent); color:white }
+.project-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px; margin-bottom:80px }
+.project-card { display:flex; flex-direction:column; min-width:0 }
+.project-card[hidden],#new-project [hidden] { display:none }
+.project-link {
+  display:flex; flex-direction:column; align-items:start; position:relative; flex:1; isolation:isolate;
+  min-height:296px; padding:16px; background:var(--surface); text-decoration:none; overflow-wrap:anywhere;
+}
+.project-link:hover { color:inherit }
+.project-link:hover h2 { color:var(--accent-deep) }
+.project-platform { background:var(--accent); color:white; font-size:12px; font-weight:500; line-height:16px; padding:3px 8px; border-radius:16px }
+.project-link h2,.catalog-empty h2,#new-project h2 {
+  font-size:24px; font-weight:500; line-height:1.22; letter-spacing:-.03em;
+}
+.project-link h2 { margin:16px 0 10px; max-width:68% }
+.project-link p { max-width:50% }
+.project-rhythm { position:absolute; right:0; bottom:0; width:49%; max-width:330px; z-index:-1 }
+svg.project-rhythm { fill:var(--accent); mask-image:linear-gradient(90deg,#0002,#000e) }
+img.project-rhythm { opacity:.7 }
+.project-inactive { align-self:end; margin-top:auto; padding-top:18px; color:var(--muted); font-size:14px }
+.project-sync { display:flex; justify-content:space-between; align-items:center; gap:12px; min-height:38px; margin-top:12px; font-size:15px; color:var(--muted) }
+.project-sync button { padding:8px 0; line-height:22px; font-size:16px; border:none; color:var(--accent); background:transparent; white-space:nowrap; cursor:pointer }
+.project-sync button span { margin-left:8px }
+.project-sync button:disabled { opacity:.55; cursor:default }
+.project-sync button:hover:enabled { color:var(--accent-deep) }
+.catalog-empty { padding:40px var(--gutter); margin-bottom:80px; background:var(--surface); display:grid; gap:20px; justify-items:center }
+.catalog-connect::before { background-image:url(project-streams.svg) }
+.catalog-connect nav { padding-top:36px }
+.catalog-connect a { border-color:var(--ink); font-weight:500 }
+.catalog-connect a::before { color:inherit; font-weight:300 }
+#new-project { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; align-items:start }
+#new-project section { background:var(--surface); display:grid; gap:18px; padding:26px clamp(22px,3vw,42px); min-width:0 }
+#new-project .field { font-size:15px; line-height:19px; gap:6px }
+#new-project :is(input,select) { height:48px; font-size:18px; min-width:0; border-color:var(--line) }
+#new-project select option { background:var(--bg) }
+#new-project summary { cursor:pointer; font-size:14px; color:var(--muted) }
+#new-project .note { font-size:15px }
+#new-project .hint { font-size:13px; line-height:17px }
+#new-project .catalog-action { justify-self:start; font-weight:500; white-space:normal; height:auto; min-height:54px }
+@media (max-width:1150px) {
+  .catalog-account summary { font-size:16px }
+  .catalog-heading .display-xl { line-height:1.05 }
+  .catalog-connect h2 { font-size:clamp(26px,3.3vw,38px) }
+  .catalog-connect a { font-size:16px }
+  .catalog-connect nav { gap:8px }
+  .project-link h2 { max-width:100% }
+}
+@media (max-width:760px) {
+  .catalog-heading { margin:24px 0 32px; gap:20px; flex-direction:column; align-items:start }
+  .catalog-heading p { font-size:16px; margin-top:16px }
+  .catalog-action { font-size:16px; padding-inline:18px }
+  .catalog-filters { margin-bottom:24px; gap:8px }
+  .catalog-filters button { padding:8px 10px }
+  /* Two compact project cards per row, as in the approved mobile Figma.
+     Keep long repository names legible and leave touch-size refresh controls. */
+  .project-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px 10px }
+  #new-project { grid-template-columns:minmax(0,1fr); gap:20px }
+  .project-grid,.catalog-empty { margin-bottom:40px }
+  .project-grid > [data-no-match] { grid-column:1/-1 }
+  .project-link {
+    min-height:152px; padding:10px 10px 46px; border-radius:12px; overflow:hidden;
+  }
+  .project-link h2 { max-width:100%; margin:10px 0 5px; font-size:16px; line-height:1.25 }
+  .project-link p { max-width:100%; font-size:12px; line-height:1.3; overflow-wrap:anywhere }
+  .project-platform { font-size:11px; line-height:14px; padding:2px 7px }
+  .project-rhythm {
+    position:absolute; margin:0; right:0; bottom:0; width:58%; max-width:84px; pointer-events:none;
+  }
+  .project-inactive { padding-top:8px; font-size:11px; line-height:1.3; align-self:start }
+  .project-sync {
+    min-width:0; margin-top:5px; flex-direction:column; align-items:stretch; justify-content:flex-start;
+    gap:0; font-size:12px; line-height:16px; overflow-wrap:anywhere;
+  }
+  .project-sync form { min-width:0; width:100% }
+  .project-sync button {
+    display:flex; align-items:center; justify-content:space-between; gap:4px; width:100%;
+    min-height:44px; padding:4px 0; font-size:13px; line-height:18px; text-align:left; white-space:normal;
+  }
+  .project-sync button span { margin-left:0 }
+  .project-card>.sync-err { font-size:12px; line-height:1.3; overflow-wrap:anywhere }
+  .catalog-connect nav { padding-top:12px }
+  .catalog-connect a { font-size:15px; line-height:1.2 }
+  #new-project section { padding:22px 16px; grid-template-columns:minmax(0,1fr) }
+  #new-project .catalog-action { width:100% }
+  #new-project :is(input,select) { font-size:16px }
+}
+@media print {
+  .catalog-action,.project-sync form { display:none }
+  .project-card { break-inside:avoid }
+}

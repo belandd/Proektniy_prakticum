@@ -273,6 +273,16 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 			}
 			buttons = append(buttons, []map[string]string{{"text": "Мои ревью", "callback_data": "reviews"}})
 		}
+		if pattern := f.messages[j.Kind]; pattern != "" && !manager {
+			msg = strings.NewReplacer(
+				"{{pr_number}}", strconv.Itoa(r.IID), "{{pr_title}}", r.Title,
+				"{{project}}", f.Name, "{{author}}", r.Author, "{{reviewer}}", x.Login,
+				"{{deadline}}", x.Due.In(x.Terms.location()).Format("02.01.2006 15:04 MST"), "{{pr_url}}", r.URL,
+			).Replace(pattern)
+			if len([]rune(msg)) > 4096 {
+				msg = string([]rune(msg)[:4095]) + "…"
+			}
+		}
 		ok, retryAfter := s.bot().request(ctx, "sendMessage", map[string]any{"chat_id": d.Chat, "text": msg, "reply_markup": map[string]any{"inline_keyboard": buttons}}, nil)
 		j.Attempts++
 		j.Done = ok || j.Attempts >= 6

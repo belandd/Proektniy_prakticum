@@ -10,13 +10,20 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"teampulse/internal/app"
 	"teampulse/internal/domain"
 	"teampulse/internal/httpx"
 	"teampulse/internal/metrics"
+	"teampulse/internal/report"
 )
 
 type deliveryView struct {
-	AITools map[string]string
+	Filter     Filter
+	Teams      []domain.Team
+	Summary    *report.Data
+	AIReleases int
+	Stable     *float64
+	AITools    map[string]string
 	Base
 	domain.DeliveryData
 	Authors   []domain.Author
@@ -79,6 +86,34 @@ func (h *Handler) loadDelivery(w http.ResponseWriter, r *http.Request) (delivery
 
 func (h *Handler) delivery(w http.ResponseWriter, r *http.Request) {
 	if v, ok := h.loadDelivery(w, r); ok {
+		filter, period, err := parseFilter(r)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		v.Filter = filter
+		v.Teams, err = h.App.Store.ListTeams(r.Context(), v.Project.ID)
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		v.DashboardURL = fmt.Sprintf("/projects/%d?%s", v.Project.ID, filter.Query())
+		v.Summary, err = h.App.Analyze(r.Context(), v.Project.ID, period, app.Scope{TeamID: filter.TeamID})
+		if err != nil {
+			h.fail(w, r, err)
+			return
+		}
+		if agents := v.Summary.Agents; agents != nil {
+			for _, g := range agents.Groups {
+				if g.Period == "current" && (g.Mode == "agent" || g.Mode == "assisted") {
+					v.AIReleases += g.Total
+				}
+			}
+		}
+		if rate := v.Summary.Snapshot.Summary.Regression14Share; rate != nil {
+			stable := 100 - *rate
+			v.Stable = &stable
+		}
 		h.render(w, r, http.StatusOK, "delivery.html", v)
 	}
 }

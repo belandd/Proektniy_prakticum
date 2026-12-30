@@ -1,7 +1,8 @@
 (() => {
   const $ = id => document.getElementById('pr-' + id);
   const root = document.getElementById('reviews'), graph = document.querySelector('.graph');
-  const [graphTab, pullTab] = root.querySelectorAll('.pr-tabs button');
+  if(!root || !graph) return;
+  const [graphTab, historyTab, pullTab] = root.querySelectorAll('.review-views button');
   const form = $('filters'), fields = form.elements, dialog = $('detail'), panel = $('content');
   const statuses = {unassigned:'Ожидает назначения', assigned:'Ревьюер назначен', review:'Ревью начато',
     changes:'Требуются изменения', again:'Ожидает повторного ревью', approved:'Одобрено', draft:'Черновик',
@@ -14,9 +15,9 @@
   const date = t => !t || t.startsWith('0001') ? missing : new Date(t).toLocaleString(undefined,{dateStyle:'short',timeStyle:'short'});
   const duration = s => s == null ? missing : s < 60 ? Math.floor(s)+' с' : s < 3600 ? Math.floor(s/60)+' мин' :
     s < 86400 ? Math.floor(s/3600)+' ч '+Math.floor(s%3600/60)+' мин' : Math.floor(s/86400)+' д '+Math.floor(s%86400/3600)+' ч';
-  const name = k => board.People[k]?.Name || k || missing;
-  const pct = x => Math.round(100*x)+'%';
-  const age = r => r.Pending ? Math.max(0,(Date.now()-Date.parse(r.Start))/1000) : r.Times.first;
+  const name = k => board?.People?.[k]?.Name || k || missing;
+  const pct = x => Number.isFinite(x) ? Math.round(100*x)+'%' : missing;
+  const age = r => r.Pending ? (Number.isFinite(Date.parse(r.Start)) ? Math.max(0,(Date.now()-Date.parse(r.Start))/1000) : null) : r.Times?.first;
   const files = r => r.Changes || [];
   const assigned = r => r.Assigned || [];
   const top = r => (r.Ranking || []).slice(0,3);
@@ -45,36 +46,146 @@
   function group(parent,title) {
     const d=el(parent,'details'); el(d,'summary',title); return d;
   }
-  function show(pulls,detail) {
-    if (dialog.open) dialog.close();
-    if (!$('board').hidden) position=scrollY;
-    $('board').hidden=!pulls; graph.hidden=pulls;
-    graphTab.setAttribute('aria-pressed',!pulls); pullTab.setAttribute('aria-pressed',pulls);
-    if (detail || graph.classList.contains('analyzing')) graph.dispatchEvent(new CustomEvent('pullgraph',{detail}));
-    window.scrollTo(0,pulls ? position : 0);
+  const picker = $('picker'), filters = document.getElementById('graphFilters');
+  const toggle = document.getElementById('graph-options');
+  const legend=graph.querySelector('.graph-key');
+  const legendItem=(cls,label)=>{
+    const n=legend.querySelector('.'+cls)||el(legend,'span',label,cls);
+    n.classList.add(cls); n.hidden=true;return n;
+  };
+  const personKey=legendItem('graph-person-key','Разработчик');
+  const recommendedKey=legendItem('graph-recommended-key','Рекомендация');
+  const selectFirst = rows => rows.filter(r=>r.Active).sort((a,b)=>
+    Number(b.Pending)-Number(a.Pending) ||
+    (Date.parse(a.Start||a.created_at)||0)-(Date.parse(b.Start||b.created_at)||0) ||
+    Number(a.iid)-Number(b.iid))[0];
+  let current = graphTab, initial = true;
+  function expand(open) {
+    filters.hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
   }
-  graphTab.onclick=()=>show(false);
-  pullTab.onclick=()=>show(true);
-  $('focus').querySelector('button').onclick=()=>show(true);
-  $('close').onclick=()=>dialog.close();
-  function analyze(r) {
+  toggle.onclick = () => expand(filters.hidden);
+  function show(tab, detail) {
+    initial = false;
+    current = tab;
+    const pulls = tab === pullTab, history = tab === historyTab;
+    if (dialog.open) dialog.close();
+    if (!$('board').hidden) position = scrollY;
+    $('board').hidden = !pulls;
+    graph.hidden = pulls;
+    for (const button of [graphTab, historyTab, pullTab]) button.setAttribute('aria-pressed', String(button === tab));
+    const title = pulls ? 'Pull Requests' : history ? 'История файлов' : 'Граф PR';
+    root.querySelector('h1').textContent = title;
+    const crumb=document.getElementById('graph-crumb');if(crumb)crumb.textContent=title;
+    root.querySelector('.review-heading p').textContent = pulls ? 'Найдите запросы, которые дольше всего ждут ревью.' :
+      history ? 'Как менялись файлы проекта и кто над ними работал.' : 'Посмотрите, кто менял файлы запроса, и выберите ревьюера.';
+    $('switch').textContent = tab === graphTab ? 'Очередь PR' : 'Граф PR';
+    if (!pulls) {
+      graph.querySelector('.graph-toolbar h2').textContent = history ? 'История изменений' : detail ? 'Связи выбранного PR' : 'Структура репозитория';
+      graph.querySelector('.graph-center').textContent = history ? 'Разработчик' : detail ? 'Pull Request' : 'Проект';
+      graph.querySelector('.graph-file-key').textContent = detail ? 'Изменённый файл' : 'Файл';
+      graph.querySelector('.graph-edge-key').textContent = !history && !detail ? 'Структура' : detail ? 'Связь / история файла' : 'Изменение файла';
+      personKey.hidden=!detail;recommendedKey.hidden=!detail;
+      graph.querySelector('.graph-folder-key').hidden=!!detail;
+      picker.hidden = history;
+      toggle.hidden = !!detail;
+      if(history || detail) delete graph.dataset.prFallback;
+      expand(history);
+      filters.elements.view.value = history ? 'history' : 'tree';
+      graph.dispatchEvent(new CustomEvent('pullgraph', {detail}));
+    }
+    window.scrollTo(0, pulls ? position : 0);
+  }
+  function openGraph() {
+    const row = board?.Rows?.find(r => String(r.iid) === picker.value);
+    if (row) return analyze(row);
+    if (board && !board.Rows.some(r=>r.Active)) graph.dataset.prFallback='Нет активных запросов на слияние. Показана структура репозитория.';
+    else delete graph.dataset.prFallback;
+    show(graphTab);
+  }
+  graphTab.onclick = picker.onchange = openGraph;
+  historyTab.onclick = () => show(historyTab);
+  pullTab.onclick = () => show(pullTab);
+  $('switch').onclick = () => current === graphTab ? show(pullTab) : openGraph();
+  window.addEventListener('hashchange', () => location.hash === '#pulls' ? show(pullTab) : openGraph());
+  $('close').onclick = () => dialog.close();
+
+  function summary(box, r, selectFile, selectPerson, selectedNode) {
+    const head = el(box, 'div', null, 'review-line review-pr-header');
+    el(head, 'h2', 'PR #' + r.iid);
+    if (/^https?:\/\//i.test(r.URL)) link(head, r).textContent = 'Открыть ↗';
+    el(box, 'h2', r.title || 'Без названия');
+    const meta=el(box,'div',null,'review-summary-meta');
+    const author = el(meta, 'div', null, 'review-person');
+    person(author, r.author_login || r.author_name);
+    const state=el(meta,'span', r.Pending ? 'Ждёт ревью · ' + duration(age(r)) : statuses[r.Status] || missing, 'review-state');
+    state.dataset.state=r.Level||r.Status||'unknown';
+    state.dataset.status=r.Pending?'pending':(r.Status||'unknown');
+    if (!r.FilesOK) el(box,'p','Список файлов неполон. Для уточнения обновите PR.','review-data-warning');
+    if (r.MissingCommits) el(box,'p','Нет подтверждённого списка коммитов. Рейтинг временно недоступен.','review-data-warning');
+    el(box, 'h3', 'Изменённые файлы · '+files(r).length);
+    const paths = el(box, 'div', null, 'review-files');
+    for (const file of files(r)) {
+      const row=btn(paths, file.path, () => selectFile(file.path), 'graph-row');
+      row.setAttribute('aria-pressed',String(selectedNode?.file?.path===file.path));
+      if (Number.isFinite(file.additions) && Number.isFinite(file.deletions) && file.additions>=0 && file.deletions>=0)
+        el(row,'span','+'+file.additions+' / −'+file.deletions);
+      if(file.excluded) row.title='Изменённый файл исключён из расчёта';
+    }
+    if(!files(r).length)el(paths,'p','Файлы пока не загружены.');
+    el(box, 'h3', 'Кого пригласить на ревью');
+    const total = files(r).filter(f => !f.excluded).length;
+    const list=el(box,'div',null,'review-candidate-list');
+    for (const c of top(r)) {
+      const row=btn(list,'',()=>selectPerson(c.Key),'review-candidate');
+      row.setAttribute('aria-pressed',String(selectedNode?.author?.id===c.Key));
+      const line=el(row,'span',null,'review-line');
+      person(el(line, 'span', null, 'review-person'), c.Key);
+      el(line,'strong',Number.isFinite(c.Score)?Math.round(c.Score)+'/100':missing,'review-candidate-score');
+      const h=r.History?.[c.Key],waiting=board.People?.[c.Key]?.Waiting;
+      const reason=el(row,'span',(h? h.Files+' из '+total+' файлов': 'Нет прямой истории')+
+        (Number.isFinite(waiting)?' · '+waiting+' PR в ожидании':''),'review-candidate-reason');
+      if(h?.Modules) reason.title='В расчёте учтён опыт в каталоге';
+      if(Number.isFinite(c.Parts?.[0])) {
+        const bar=el(row,'progress',null,'review-candidate-coverage');
+        bar.max=1;bar.value=Math.max(0,Math.min(1,c.Parts[0]));bar.setAttribute('aria-label','Покрытие файлов: '+pct(c.Parts[0]));
+      }
+    }
+    if (!top(r).length) el(box, 'p', 'Недостаточно подтверждённой истории для рекомендации.','review-data-warning');
+    else if(top(r).length<2)el(box,'p','Доступно меньше двух кандидатов.','review-data-warning');
+    if (assigned(r).length) el(box, 'p', 'Назначены · ' + assigned(r).map(name).join(', '));
+    const actions=el(box,'div',null,'review-panel-actions');
+    const action = !r.Active ? 'Подробнее' : board.Provider === 'GitHub' ? 'Выбрать ревьюера' : 'Назначить ревьюера';
+    btn(actions, action, () => openPR(r, r.Active), 'btn review-action');
+    if (r.Active) btn(actions,'Все сведения PR',()=>openPR(r),'pr-text');
+  }
+  function analyze(r, refresh = false) {
     const authors=new Map(), preferred=top(r).map(c=>c.Key);
-    const focus=r.author_login || '#author';
+    const authorKey=r.author_login || (r.author_name ? '#author:'+r.iid : null);
+    const actualFiles=files(r).filter(f=>typeof f.path==='string'&&f.path.length);
+    const countable=actualFiles.filter(f=>!f.excluded).length;
     const add=k=>{
-      const main=k===focus, active=assigned(r).includes(k), recommended=preferred.includes(k);
-      const count=r.History?.[k]?.Files || 0;
-      const coverage=r.Ranking?.find(c=>c.Key===k)?.Parts[0] ?? count/files(r).length;
-      const role=main?'Автор':active?'Назначен':recommended?'Кандидат':'Разработчик';
-      authors.set(k,{id:k,name:main?r.author_name || k:name(k),visible:true,featured:main||active||recommended,
-        color:active?'#8052c8':recommended?'#19845c':'#61708b', detail:main?role:role+' · '+pct(coverage)});
+      if(!k || authors.has(k))return;
+      const main=k===authorKey, active=assigned(r).includes(k), recommended=preferred.includes(k);
+      const h=r.History?.[k], count=h?.Files;
+      const coverage=r.Ranking?.find(c=>c.Key===k)?.Parts?.[0] ?? (Number.isFinite(count)&&countable>0? count/countable:null);
+      const role=main?'author':active?'assigned':recommended?'candidate':'developer';
+      const label={author:'Автор PR',assigned:'Назначенный ревьюер',candidate:'Кандидат на ревью',developer:'Разработчик'}[role];
+      authors.set(k,{id:k,name:main?r.author_name || r.author_login:name(k),visible:true,featured:main||active||recommended,role,
+        detail:label+(Number.isFinite(coverage)&&!main?' · покрытие '+pct(coverage):'')});
     };
-    [focus,...assigned(r),...preferred].forEach(add);
-    const changes=files(r).map(f=>{
-      const edges=Object.entries(f.People || {}).map(([author,h])=>{add(author);return {author,commits:h.Count};});
-      return {path:f.path,edges,commits:edges.reduce((s,e)=>s+e.commits,0),
-        color:edges.some(e=>r.Ranking?.some(c=>c.Key===e.author)) ? null : '#d88124'};
+    [authorKey,...assigned(r),...preferred].forEach(add);
+    const changes=actualFiles.map(f=>{
+      const edges=Object.entries(f.People || {}).filter(([k,h])=>!!k&&Number.isFinite(h?.Count)&&h.Count>0)
+        .map(([author,h])=>{add(author);return {author,commits:h.Count};});
+      return {path:f.path,edges,commits:edges.reduce((s,e)=>s+e.commits,0),excluded:!!f.excluded,
+        additions:f.additions,deletions:f.deletions,previousPath:f.previous_path};
     });
-    show(false,{title:'#'+r.iid+' '+r.title,pull:true,authors,focus,files:changes,matches:changes.length});
+    picker.value = String(r.iid);
+    const detail = {summary:(box, selectFile, selectPerson, node) => summary(box,r,selectFile,selectPerson,node),
+      pull:true,pr:{iid:r.iid,title:r.title},authors,files:changes,matches:changes.length};
+    if (refresh) graph.dispatchEvent(new CustomEvent('pullgraph', {detail}));
+    else show(graphTab, detail);
   }
   function options(field,title,entries) {
     const selected=field.value;
@@ -84,6 +195,19 @@
   }
   function render() {
     const b=board;
+    const selected = picker.value;
+    const rows = b.Rows.filter(r => r.Active || files(r).length)
+      .sort((a,b)=>Number(b.Active)-Number(a.Active)||Number(b.Pending)-Number(a.Pending)||
+        (Date.parse(a.Start||a.created_at)||0)-(Date.parse(b.Start||b.created_at)||0)||Number(a.iid)-Number(b.iid));
+    options(picker, 'Структура репозитория', rows.map(r => [r.iid, '#' + r.iid + ' · ' + r.title]));
+    const first = selectFirst(rows);
+    const count=$('count');if(count)count.textContent=String(b.Rows.filter(r=>r.Active).length);
+    if (initial && first) picker.value = String(first.iid);
+    if (!initial && selected && current === graphTab && graph.classList.contains('analyzing')) {
+      const row = rows.find(r => String(r.iid) === selected);
+      if (row) analyze(row, true);
+      else {picker.value=first?String(first.iid):'';openGraph();}
+    }
     $('config').disabled=false;
     $('update').textContent=(b.Provider || 'Нет подключения')+' · Обновлено '+date(b.Updated);
     $('sync').disabled=!b.Provider;
@@ -232,15 +356,15 @@
     let more;
     (r.Ranking||[]).forEach((c,i)=>{
       if(i===3)more=group(panel,'Остальные кандидаты · '+(r.Ranking.length-3));
-      const box=el(more||panel,'div',null,'pr-box'), h=r.History[c.Key];
+      const box=el(more||panel,'div',null,'pr-box'), h=r.History?.[c.Key] || {};
       const title=el(box,'strong');person(title,c.Key);title.append(' · '+c.Score.toFixed(1)+'/100');
-      el(box,'p','Знакомые файлы '+h.Files+' из '+total+' ('+pct(c.Parts[0])+') · '+h.Commits+' комм. за '+h.Days+' дн.\nПоследняя работа '+date(h.Last)+' · В ожидании '+board.People[c.Key].Waiting+' PR');
+      el(box,'p','Знакомые файлы '+(h.Files??missing)+' из '+total+' ('+pct(c.Parts?.[0])+') · '+(h.Commits??missing)+' комм. за '+(h.Days??missing)+' дн.\nПоследняя работа '+date(h.Last)+' · В ожидании '+(board.People?.[c.Key]?.Waiting??missing)+' PR');
       if(h.Modules)el(box,'small','Для новых файлов ('+h.Modules+') учтён опыт в каталоге с коэффициентом 0,25.');
       const calc=group(box,'Расчёт соответствия');
       const weights=board.Config.Weights.map((w,j)=>j===3&&!r.ReviewData?0:w), sum=weights.reduce((a,b)=>a+b);
       criteria.forEach((v,j)=>el(calc,'small',v+' · '+(j===3&&!r.ReviewData?missing:pct(c.Parts[j])+' × вес '+pct(weights[j]/sum)+' = '+(100*c.Parts[j]*weights[j]/sum).toFixed(1))));
       if(r.Active)btn(box,board.Provider==='GitHub'?'Добавить в план':'Выбрать для назначения',()=>{
-        const check=controls.get(c.Key);check.checked=true;selected.add(c.Key);
+        const check=controls.get(c.Key);if(!check)return;check.checked=true;selected.add(c.Key);
         assignment.querySelector('details').open=true;assignment.scrollIntoView();
       });
     });
@@ -307,5 +431,7 @@
   };
   $('days').onchange=()=>request();
   $('config').disabled=true;
+  if (location.hash === '#pulls') show(pullTab);
+  request().then(() => { if (initial) openGraph(); });
   $('legacy').ontoggle=()=>{if($('legacy').open)request()};
 })();

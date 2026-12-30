@@ -26,6 +26,7 @@ import (
 // Data — всё содержимое отчёта. Сохраняется в БД как JSON, поэтому
 // старый отчёт можно перевыгрузить в любом формате без пересчёта.
 type Data struct {
+	PreviousQuality  *analysis.QualityScore    `json:"-"`
 	Project          domain.Project            `json:"project"`
 	Scope            string                    `json:"scope"` // «Весь проект», «Команда Backend», «Разработчик Иван»
 	Period           domain.Period             `json:"period"`

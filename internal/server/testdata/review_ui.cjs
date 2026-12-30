@@ -77,7 +77,13 @@ async function run(preview = false) {
       field.value = value;
       field.dispatchEvent(new w.Event("input", { bubbles: true }));
     };
-    d.querySelector("#reviews > nav button:nth-child(2)").click();
+    const tabs = [...d.querySelectorAll("#reviews > nav button")];
+    assert.equal(tabs.length, 3);
+    assert.equal(tabs[0].textContent.trim(), "Граф PR");
+    assert.equal(tabs[1].textContent.trim(), "История файлов");
+    const queueTab = tabs.find(tab => tab.textContent.trim().startsWith("Pull Requests"));
+    assert.ok(queueTab, "missing Pull Requests view");
+    queueTab.click();
     assert.equal(d.querySelector("#pr-board").hidden, false);
     await wait(() => list().includes("#32"));
     if (preview) {

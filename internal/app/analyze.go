@@ -85,6 +85,7 @@ func (a *App) Analyze(ctx context.Context, projectID int64, period domain.Period
 		d.Agents = agents
 		d.QualityProfile = analysis.QualityProfile(snap, prev)
 		d.Quality = analysis.AssessQuality(snap.Summary)
+		d.PreviousQuality = analysis.AssessQuality(prev.Summary)
 		d.Suggestions = zerocracy.Suggest(ds, period.To, filter, 20)
 	} else {
 		// Bus factor описывает команду: для одного человека он всегда 1 и вводит в заблуждение.

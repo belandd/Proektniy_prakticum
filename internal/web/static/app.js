@@ -18,7 +18,7 @@
   Chart.defaults.animation = false;
 
   var tooltip = {
-    backgroundColor: "#fff", titleColor: ink, bodyColor: muted, borderColor: axis, borderWidth: 1,
+    backgroundColor: tok("--bg"), titleColor: ink, bodyColor: muted, borderColor: axis, borderWidth: 1,
     cornerRadius: 12, padding: 12, displayColors: false,
     titleFont: { family: font, size: 14, weight: "500" },
     bodyFont: { family: font, size: 13 },
@@ -37,8 +37,8 @@
     var recent = Math.max(1, Math.round(commits.length / 13));
     var colors = commits.map(function (_, i) { return i >= commits.length - recent ? seriesNow : series; });
     new Chart(activity, {
-      type: "bar",
-      data: { labels: data.weeks || [], datasets: [{ label: "Коммиты", data: commits, backgroundColor: colors,
+      type: activity.hasAttribute("data-line") ? "line" : "bar",
+      data: { labels: data.weeks || [], datasets: [{ label: "Коммиты", data: commits, backgroundColor: colors, borderColor: seriesNow, pointBackgroundColor: seriesNow, pointRadius: 4,
         borderRadius: { topLeft: 4, topRight: 4 }, borderSkipped: "bottom", categoryPercentage: 0.9, barPercentage: 0.9, maxBarThickness: 32 }] },
       options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: tooltip }, scales: scales() },
     });

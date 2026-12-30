@@ -1,13 +1,11 @@
 (() => {
   const root = document.querySelector('.graph');
+  if (!root) return;
   const form = root.querySelector('form'), fields = form.elements;
   const canvas = root.querySelector('canvas'), ctx = canvas.getContext('2d');
   const panel = root.querySelector('aside'), status = root.querySelector('.graph-status');
   const [minus, reset, plus] = root.querySelectorAll('.graph-zoom button');
-  const styles = getComputedStyle(root);
-  const color = key => styles.getPropertyValue('--' + key).trim();
-  const blue = color('accent'), green = color('peer'), grey = color('file');
-  const name = a => a.name || a.login || a.email || '#' + a.id;
+  const name = a => a?.name || a?.login || a?.email || (a?.id ? '#' + a.id : 'Неизвестный разработчик');
   const basename = f => f.path.split('/').pop();
   const plural = new Intl.PluralRules('ru');
   const filesCount = n => n + ' ' + ({one: 'файл', few: 'файла', many: 'файлов'})[plural.select(n)];
@@ -68,12 +66,14 @@
 
   let folderLabels = [];
   function draw() {
+    if (!(w > 0 && h > 0)) return;
     folderLabels = drawTeamPulseGraph(ctx, {w, h, panX, panY, scale, nodes, links, folders, hover, selected});
     reset.textContent = Math.round(scale * 100) + '%';
   }
+  new MutationObserver(draw).observe(document.documentElement, {attributes:true, attributeFilter:['data-theme']});
 
   function fit(items = nodes) {
-    if (!items.length) return draw();
+    if (!(w > 0 && h > 0) || !items.length) return draw();
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     for (const n of items) {
       left = Math.min(left, n.x - n.r);
@@ -81,7 +81,7 @@
       top = Math.min(top, n.y - n.r);
       bottom = Math.max(bottom, n.y + n.r);
     }
-    scale = Math.max(.08, Math.min(1.35, (w - 110) / (right - left), (h - 152) / (bottom - top)));
+    scale = Math.max(.08, Math.min(1.35, Math.max(40,w - 104) / Math.max(1,right - left), Math.max(40,h - 116) / Math.max(1,bottom - top)));
     panX = -(left + right) * scale / 2;
     panY = -(top + bottom) * scale / 2 - 8;
     draw();
@@ -97,7 +97,59 @@
     fit();
   }).observe(canvas);
 
+  // PR is the centre of this view, not an author. These edge types distinguish
+  // the PR's change list and roles from prior, observed file history.
+  function buildPull() {
+    const center = {pr: graph.pr, center: true, label: 'PR #' + graph.pr.iid, colorToken:'accent', r: 19, fx: 0, fy: 0};
+    nodes.push(center);
+    const people = new Map();
+    function authorNode(a) {
+      if (!a || !a.id) return null;
+      if (people.has(a.id)) return people.get(a.id);
+      const n = {author:a, label:name(a), colorToken:'peer', r:a.role==='author'?12:9};
+      people.set(a.id,n); nodes.push(n);
+      if (a.role === 'author' || a.role === 'assigned' || a.role === 'candidate') {
+        links.push({source:center,target:n,weight:1,kind:a.role === 'candidate' ? 'recommendation' : a.role});
+      }
+      return n;
+    }
+    for (const a of authors.values()) if (a.featured) authorNode(a);
+    for (const f of graph.files) {
+      const n = {file:f,label:basename(f),colorToken:'file',r:Math.min(10,5+1.35*Math.log1p(f.commits))};
+      nodes.push(n);
+      links.push({source:center,target:n,weight:1,kind:'change'});
+      for (const e of f.edges) {
+        const source=authorNode(authors.get(e.author));
+        if (source && Number.isFinite(e.commits) && e.commits > 0) {
+          links.push({source,target:n,weight:e.commits,kind:'history'});
+        }
+      }
+    }
+    status.textContent = graph.files.length ? '' : 'Список изменённых файлов пока не загружен.';
+    const radius = Math.min(300,Math.max(90,23*Math.sqrt(nodes.length)));
+    // Initial positions are deterministic. The force layout remains compact but
+    // allows actual high-degree participants to form natural clusters.
+    nodes.slice(1).forEach((n,i) => {
+      const a=(i+1)*Math.PI*(3-Math.sqrt(5));
+      const d=radius*(.62+ .55*Math.sqrt((i+1)/Math.max(1,nodes.length-1)));
+      n.x=d*Math.cos(a); n.y=d*Math.sin(a);
+    });
+    const D=GraphForce;
+    simulation=D.forceSimulation(nodes)
+      .force('links',D.forceLink(links)
+        .distance(l=>l.kind==='history'?60:l.kind==='change'?radius*.76:radius)
+        .strength(l=>l.kind==='history'?.16:l.kind==='recommendation'?.12:.34))
+      .force('repel',D.forceManyBody().strength(nodes.length>45?-90:-125))
+      .force('space',D.forceCollide(n=>n.r+11))
+      .force('ring',D.forceRadial(n=>n.file?radius*.85:radius,.0).strength(n=>n.center?0:.045))
+      .on('tick', draw);
+    simulation.tick(85);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) simulation.stop().tick(140);
+    fit();
+  }
+
   function build() {
+    if (graph.pull) return buildPull();
     const center = graph.paths ? {name: root.dataset.name} : authors.get(graph.focus);
     if (!center || !graph.files.length) {
       status.textContent = graph.paths ? 'Файлы не найдены. Измените поиск.' : !authors.size ? 'Синхронизируйте проект, чтобы увидеть историю.' :
@@ -106,13 +158,13 @@
       return;
     }
     status.textContent = '';
-    const grouped = grouping.value !== 'off';
+    const grouped = !graph.pull && grouping.value !== 'off';
     const limit = graph.paths || graph.pull ? Infinity : Number(fields.limit.value);
     const people = new Map();
     const groups = new Map();
     function addAuthor(a) {
       const main = a === center;
-      const node = {author: a, label: name(a), center: main, r: main ? 19 : 12, color: main ? blue : a.color || green};
+      const node = {author: a, label: name(a), center: main, r: graph.paths ? 15 : 10, colorToken: graph.paths ? 'accent' : 'peer'};
       if (main) node.fx = node.fy = 0;
       people.set(a.id, node);
       nodes.push(node);
@@ -127,12 +179,12 @@
       // Учитываем и папки в лимите. Не создаём пустых веток и изолированных авторов.
       if (nodes.length + (grouped && !folder ? 2 : 1) > limit) break;
       if (grouped && !folder) {
-        folder = {label, files: [], color: color('folder'), r: 14};
+        folder = {label, files: [], colorToken:'folder', r: 14};
         groups.set(label, folder);
         folders.push(folder);
         nodes.push(folder);
       }
-      const node = {file, folder, label: basename(file), color: file.color || grey, r: 5 + 2.5 * Math.log1p(file.commits)};
+      const node = {file, folder, label: basename(file), colorToken: graph.pull ? 'accent' : 'file', r: Math.min(11, 6 + 1.4 * Math.log1p(file.commits))};
       nodes.push(node);
       if (folder) folder.files.push(node);
       if (graph.paths || graph.pull) {
@@ -141,6 +193,7 @@
       }
       for (const e of file.edges) {
         const a = authors.get(e.author);
+        if (!a) continue;
         if (!people.has(a.id) && a.visible && nodes.length < limit) addAuthor(a);
         const source = people.get(e.author);
         if (!source || (source.center && graph.pull)) continue;
@@ -254,7 +307,7 @@
   function choose(node) {
     previewRequest?.abort();
     if (node?.files) return openFolder(node);
-    if (graph.paths && node?.center) node = null;
+    if ((graph.paths || graph.pull) && node?.center) node = null;
     selected = nodes.includes(node) ? node : null;
     hover = null;
     draw();
@@ -263,18 +316,29 @@
     if (node) add('button', '← К обзору', () => choose(null));
     if (graph.pull) {
       if (node?.file) {
-        add('h2', node.file.path);
-        for (const e of node.file.edges) person(authors.get(e.author), e.commits + ' комм.');
-        if (!node.file.edges.length) add('p', 'Нет истории до открытия PR');
-        return;
+        const f=node.file;
+        const title=add('h2',f.path); title.classList.add('review-detail-context');
+        if (Number.isFinite(f.additions) && Number.isFinite(f.deletions) && f.additions>=0 && f.deletions>=0) {
+          add('p','Изменения PR: +' + f.additions + ' / −' + f.deletions + ' строк');
+        }
+        if (f.excluded) add('p','Файл исключён из расчёта соответствия ревьюеров.');
+        if (f.previousPath) add('p','Предыдущий путь: ' + f.previousPath);
+        add('h3','История файла до открытия PR');
+        for (const e of f.edges) if (authors.has(e.author)) person(authors.get(e.author),e.commits+' комм.');
+        if (!f.edges.length) add('p','Нет зарегистрированной истории файла до открытия PR.');
+      } else if (node?.author) {
+        const h=add('h2',name(node.author)); h.classList.add('review-detail-context');
+        add('p',node.author.detail || 'Разработчик');
+        const related=nodes.filter(n=>n.file && n.file.edges.some(e=>e.author===node.author.id));
+        if(related.length){
+          add('h3','Известные изменения файлов до открытия PR');
+          for(const n of related) add('button',n.file.path,()=>choose(n));
+        } else add('p','Прямые изменения файлов в доступной предыстории не зафиксированы.');
       }
-      if (node?.author) {
-        add('h2', name(node.author));
-        add('p', node.author.detail);
-      } else {
-        add('h2', 'Участники PR');
-        for (const a of authors.values()) if (a.featured) person(a, a.detail);
-      }
+      return graph.summary(panel,
+        path => {const file=nodes.find(n=>n.file?.path===path);if(file) choose(file);},
+        key => {const person=nodes.find(n=>n.author?.id===key);if(person) choose(person);},
+        node);
     } else if (node?.file) {
       const f = node.file;
       add('h2', basename(f));
@@ -309,6 +373,7 @@
       }
     } else if (graph.paths) {
       add('h2', root.dataset.name);
+      if (root.dataset.prFallback) add('p', root.dataset.prFallback).classList.add('review-data-warning');
       add('p', 'Коммит ' + graph.sha.slice(0, 8) + ' · ' + filesCount(graph.matches));
       const step = Number(fields.limit.value);
       if (offset) add('button', '← Предыдущая страница', () => load(offset - step));
@@ -404,8 +469,8 @@
     if (n) {
       n.fx = (e.offsetX - w / 2 - panX) / scale;
       n.fy = (e.offsetY - h / 2 - panY) / scale;
-      if (n.center) simulation.force('ring').x(n.fx).y(n.fy);
-      simulation.alpha(.32).restart();
+      if (n.center) simulation?.force('ring')?.x(n.fx).y(n.fy);
+      simulation?.alpha(.32).restart();
     } else {
       panX = drag.px + dx;
       panY = drag.py + dy;
@@ -419,7 +484,7 @@
     }
     if (drag.moved && drag.node && !drag.node.center) {
       drag.node.fx = drag.node.fy = null;
-      simulation.alpha(.32).restart();
+      simulation?.alpha(.32).restart();
     }
     drag = null;
   };
@@ -435,7 +500,7 @@
     folderLabels = [];
   }
   grouping.onchange = () => {
-    if (!nodes.length) return;
+    if (!graph || graph.pull || !nodes.length) return;
     clearLayout();
     build();
     choose(null);
@@ -485,8 +550,7 @@
   }
   form.onsubmit = e => { e.preventDefault(); load(); };
   form.onchange = e => {
-    if (e.target.name === 'view') fields.q.value = '';
-    if (['view','author','limit','mode'].includes(e.target.name)) load();
+    if (['author','limit','mode'].includes(e.target.name)) load();
   };
   fields.q.oninput = () => { clearTimeout(debounce); debounce = setTimeout(load, 300); };
   root.addEventListener('pullgraph', ({detail}) => {
@@ -494,14 +558,16 @@
     controller?.abort();
     clearLayout();
     root.classList.toggle('analyzing', !!detail);
-    root.querySelector('#pr-focus').hidden = !detail;
+    root.classList.toggle('pr-view', !!detail);
+    root.classList.toggle('tree-view', !detail && fields.view.value==='tree');
+    fields.q.value = '';
+    panel.replaceChildren();
+    status.textContent = '';
     if (!detail) return load();
-    root.querySelector('#pr-focus strong').textContent = detail.title;
     graph = detail;
     authors = detail.authors;
     offset = 0;
     build();
     choose(null);
   });
-  load();
 })();

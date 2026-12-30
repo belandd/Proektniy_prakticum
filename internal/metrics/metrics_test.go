@@ -194,3 +194,21 @@ func TestWithoutBots(t *testing.T) {
 		t.Fatal("человек распознан как бот")
 	}
 }
+
+func TestOverviewPeriod(t *testing.T) {
+	p := domain.Period{From: at(1, 0), To: at(8, 0)}
+	ds := &domain.Dataset{MergeRequests: []domain.MergeRequest{
+		{AuthorID: 1, CreatedAt: at(1, 1), MergedAt: ptrT(at(1, 3))},
+		{AuthorID: 1, CreatedAt: at(2, 1), MergedAt: ptrT(at(2, 7))},
+		{AuthorID: 1, CreatedAt: at(0, 0), MergedAt: ptrT(p.To)},
+		{AuthorID: 1, CreatedAt: p.To, State: "opened"},
+		{AuthorID: 2, CreatedAt: at(1, 0), State: "opened"},
+	}, Issues: []domain.Issue{
+		{AssigneeID: 1, CreatedAt: at(1, 0), ClosedAt: ptrT(p.To)},
+		{AssigneeID: 1, CreatedAt: at(1, 0), ClosedAt: ptrT(at(7, 23))},
+	}}
+	s := Compute(ds, p, Filter{1: true}, DefaultOptions()).Summary
+	if s.OpenPR != 1 || s.OpenIssues != 1 || s.MRLeadTimeMeanH == nil || *s.MRLeadTimeMeanH != 4 {
+		t.Fatalf("overview: %+v", s)
+	}
+}

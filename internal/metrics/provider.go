@@ -6,11 +6,29 @@ import (
 	"teampulse/internal/domain"
 )
 
+// A close exactly on the exclusive upper boundary belongs to the next period.
+func openAtEnd(end, created time.Time, state string, closed, merged *time.Time) bool {
+	if !created.Before(end) {
+		return false
+	}
+	if merged != nil {
+		return !merged.Before(end)
+	}
+	if closed != nil {
+		return !closed.Before(end)
+	}
+	return state == "opened" || state == "open"
+}
+
 func computeProvider(ds *domain.Dataset, p domain.Period, f Filter, opt Options, s *Snapshot, get func(int64) *authorAcc) {
 	var lead, firstReview, mrSizes []float64
 	var large int
+	var totalHours float64
 	sm := &s.Summary
 	for _, mr := range ds.MergeRequests {
+		if f.has(mr.AuthorID) && openAtEnd(p.To, mr.CreatedAt, mr.State, mr.ClosedAt, mr.MergedAt) {
+			sm.OpenPR++
+		}
 		if p.Contains(mr.CreatedAt) && f.has(mr.AuthorID) {
 			sm.MROpened++
 			if fr := firstReviewAt(mr); fr != nil {
@@ -28,6 +46,7 @@ func computeProvider(ds *domain.Dataset, p domain.Period, f Filter, opt Options,
 		}
 		sm.MRMerged++
 		lt := hours(mr.MergedAt.Sub(mr.CreatedAt))
+		totalHours += lt
 		lead = append(lead, lt)
 		a := get(mr.AuthorID)
 		a.leadTimes = append(a.leadTimes, lt)
@@ -44,6 +63,10 @@ func computeProvider(ds *domain.Dataset, p domain.Period, f Filter, opt Options,
 			}
 		}
 	}
+	if len(lead) > 0 {
+		avg := totalHours / float64(len(lead))
+		sm.MRLeadTimeMeanH = &avg
+	}
 	sm.MRLeadTimeMedianH = median(lead)
 	sm.MRLeadTimeP85H = percentile(lead, 0.85)
 	sm.FirstReviewMedianH = median(firstReview)
@@ -53,6 +76,9 @@ func computeProvider(ds *domain.Dataset, p domain.Period, f Filter, opt Options,
 
 	var cycle []float64
 	for _, is := range ds.Issues {
+		if f.has(is.AssigneeID) && openAtEnd(p.To, is.CreatedAt, is.State, is.ClosedAt, nil) {
+			sm.OpenIssues++
+		}
 		if p.Contains(is.CreatedAt) && (f == nil || f.has(is.AssigneeID)) {
 			sm.IssuesOpened++
 		}

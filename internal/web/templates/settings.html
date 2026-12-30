@@ -5,7 +5,7 @@
     <div class="eyebrow">{{$p.Name}} · управление</div>
     <h1 class="display-xl">Настройки</h1>
   </div>
-  <p class="lead">Параметры репозитория, <a href="#telegram">Telegram-бот</a>, команды и объединение дублей авторов.</p>
+  <p class="lead">Параметры репозитория, <a href="#telegram">Telegram-бот</a>, <a href="#messages">шаблоны уведомлений</a>, <a href="#colors">цвета статусов</a>, команды и объединение дублей авторов.</p>
 </section>
 
 <section class="split" id="source">
@@ -75,6 +75,42 @@
     {{end}}
   </div>
 </section>
+<section class="split" id="colors">
+  <div class="split-side">
+    <h2 class="display-s">Цвета статусов</h2>
+    <p class="note">Метка определяется по названию столбца и состоянию карточки. Её можно выбрать в настройках столбца. Принятые задачи всегда отмечены как готовые.</p>
+    <p class="note">Предпросмотр доски</p>
+    {{range $i,$c := .Colors}}<div class="factor"><span class="task-mark" data-status="{{.Key}}">ORB-24{{sum $i 1}}</span>{{.Title}}</div>{{end}}
+  </div>
+  <form class="preferences" method="post" action="/projects/{{$p.ID}}/settings/preferences">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="group" value="colors">
+    {{range .Colors}}
+    {{$color := or (index $p.BoardColors .Key) .Default}}
+    <div class="color-row">
+      <label for="hex-{{.Key}}">{{.Title}}</label>
+      <input id="hex-{{.Key}}" name="{{.Key}}" value="{{$color}}" data-default="{{.Default}}" pattern="#[a-fA-F0-9]{6}" maxlength="7" required>
+      <input type="color" aria-label="Выбрать цвет · {{.Title}}" value="{{$color}}" list="palette">
+    </div>
+    {{end}}
+    <datalist id="palette">{{range .Colors}}<option value="{{.Default}}">{{end}}<option value="#975be4"><option value="#ef5862"></datalist>
+    <div><button class="btn btn-accent">Сохранить</button> <button type="button" class="btn btn-outline" data-reset>Сбросить</button></div>
+  </form>
+</section>
+<section class="split" id="messages">
+  <div class="split-side">
+    <h2 class="display-s">Шаблон исходящего сообщения</h2>
+    <p class="note">Telegram · Предпросмотр на примере PR. Кнопки ревью добавятся автоматически. Пустое поле возвращает стандартный текст.</p>
+    <div class="message-preview"><b>TeamPulse Bot</b><output aria-live="polite"></output></div>
+  </div>
+  <form class="preferences" method="post" action="/projects/{{$p.ID}}/settings/preferences">
+    <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="group" value="messages">
+    <label class="field">Тип уведомления<select>{{range .Notifications}}<option value="{{.Key}}">{{.Title}}</option>{{end}}</select></label>
+    {{range .Notifications}}<label class="field">Текст сообщения · {{.Title}}<textarea name="{{.Key}}" rows="8" maxlength="2000" placeholder="Стандартное сообщение">{{index $p.ReviewMessages .Key}}</textarea></label>{{end}}
+    <div>Вставить переменную<div class="quick">{{range .Variables}}<button type="button" data-variable="{{.}}">{{printf "{{%s}}" .}}</button>{{end}}</div></div>
+    <div><button class="btn btn-accent">Сохранить шаблоны</button> <button type="button" class="btn btn-outline" data-reset>Сбросить</button></div>
+  </form>
+</section>
+
 
 <section class="split">
   <div class="split-side">
