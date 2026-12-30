@@ -43,10 +43,25 @@ func (s *flowState) reconcile(r *FlowRow, now time.Time) {
 			case "reopen":
 				reopened = e.At
 			case "dismissed":
-				if x := known[e.ReviewID]; x != nil && x.done() {
-					x.RevokedResult = x.Result
-					x.Result = "dismissed"
+				if x := known[e.ReviewID]; x != nil {
+					if x.done() {
+						x.RevokedResult = x.Result
+						x.Result = "dismissed"
+					}
+					if x.RevokedResult == "" {
+						x.RevokedResult = e.PreviousResult
+					}
+					if e.Submitted {
+						delete(requests, e.Actor)
+					}
+					continue
 				}
+				// GitHub may already report DISMISSED on the first load.
+				// The separate review_dismissed actor is not the reviewer.
+				if !e.Submitted {
+					continue
+				}
+				fallthrough
 			case "approved", "changes", "review":
 				if e.Kind == "review" {
 					comments[e.Actor] = e.At
@@ -69,6 +84,12 @@ func (s *flowState) reconcile(r *FlowRow, now time.Time) {
 					continue
 				}
 				req := requests[e.Actor]
+				if x != nil && x.replacedBy(req, removed[e.Actor], reopened) {
+					// Removal, re-request and decision can all arrive together.
+					x.Result, x.Finished = "cancelled", x.replacedAt(req, removed[e.Actor])
+					delete(active, e.Actor)
+					x = nil
+				}
 				// Точность временных отметок GitHub — секунды. Более раннее решение
 				// не должно завершать новый цикл того же проверяющего.
 				if x != nil && x.AwaitingDetails && !req.At.IsZero() {
@@ -91,6 +112,10 @@ func (s *flowState) reconcile(r *FlowRow, now time.Time) {
 				if x.Finished.Before(x.Start) {
 					x.Start = x.Finished
 				}
+				if x.done() && !x.UnknownStart && x.Finished.After(x.Due) && !x.Late {
+					x.Late = true
+					s.logFor(x.Due, x.IID, "TeamPulse", x.Login, "Срок истёк до завершения ревью @"+x.Login)
+				}
 				if e.ReviewID != 0 {
 					known[e.ReviewID] = x
 				}
@@ -105,9 +130,7 @@ func (s *flowState) reconcile(r *FlowRow, now time.Time) {
 		cutoff := x.Start.Truncate(time.Second)
 		hasRequest := slices.Contains(r.assigned, k)
 		removedAfterStart := !removed[k].IsZero() && !removed[k].Before(cutoff)
-		replaced := hasRequest && !req.At.IsZero() && (x.RequestID != 0 && req.ReviewID != 0 && req.ReviewID != x.RequestID && req.At.After(x.RequestAt) ||
-			removedAfterStart && req.At.After(removed[k]) && (x.RequestAt.IsZero() || req.At.After(x.RequestAt)) ||
-			reopened.After(x.Start) && !req.At.Before(reopened))
+		replaced := hasRequest && x.replacedBy(req, removed[k], reopened)
 		missing := !hasRequest && (r.lastChange.After(x.Start) || p.EventsOK && p.Fetched.After(x.Start) && (removedAfterStart || comments[k].Before(cutoff)))
 		if p.State != "opened" || replaced || missing {
 			at := now
@@ -175,6 +198,26 @@ func (s *flowState) reconcile(r *FlowRow, now time.Time) {
 	r.classify(reopened, len(active) > 0)
 }
 
+func (x *Cycle) replacedBy(req domain.ReviewEvent, removed, reopened time.Time) bool {
+	if req.At.IsZero() || req.At.Before(x.Start.Truncate(time.Second)) {
+		return false
+	}
+	if x.RequestID != 0 && req.ReviewID != 0 && req.ReviewID != x.RequestID && req.At.After(x.RequestAt) {
+		return true
+	}
+	if !removed.IsZero() && !removed.Before(x.Start.Truncate(time.Second)) && req.At.After(removed) && (x.RequestAt.IsZero() || req.At.After(x.RequestAt)) {
+		return true
+	}
+	return reopened.After(x.Start) && !req.At.Before(reopened)
+}
+
+func (x *Cycle) replacedAt(req domain.ReviewEvent, removed time.Time) time.Time {
+	if !removed.Before(x.Start) && !removed.After(req.At) {
+		return removed
+	}
+	return req.At
+}
+
 func alreadyReviewed(r *FlowRow, e domain.ReviewEvent) bool {
 	// Старые снимки и Т1 Код могут не содержать числовой идентификатор.
 	for _, x := range r.Cycles {
@@ -201,7 +244,8 @@ func (x *Cycle) confirmRequest(req domain.ReviewEvent) {
 
 func (r *FlowRow) classify(reopened time.Time, active bool) {
 	p := r.pr
-	r.Tab = "queue"
+	r.Tab, r.Previous = "queue", ""
+	r.current = map[string]*Cycle{}
 	var latest time.Time
 	for _, x := range r.Cycles {
 		if !x.done() && x.Result != "dismissed" {
@@ -211,14 +255,22 @@ func (r *FlowRow) classify(reopened time.Time, active bool) {
 			r.Previous = x.Login
 			latest = x.Finished
 		}
-		if x.done() && (p.State != "opened" || !reopened.After(x.Finished) && (x.Head == "" || x.Head == p.HeadSHA)) {
-			r.Tab = "done"
+		if old := r.current[x.Login]; old == nil || !x.Finished.Before(old.Finished) {
+			r.current[x.Login] = x
 		}
+	}
+	for login, x := range r.current {
+		if !x.done() || reopened.After(x.Finished) || p.State == "opened" && x.Head != "" && x.Head != p.HeadSHA {
+			delete(r.current, login)
+		}
+	}
+	if len(r.current) > 0 {
+		r.Tab = "done"
 	}
 	switch {
 	case p.State != "opened" && r.Tab != "done":
 		r.Tab = "archive"
-	case active:
+	case active || p.State == "opened" && len(p.RemoteTeams) > 0:
 		r.Tab = "active"
 	case p.State == "opened" && p.Draft:
 		r.Tab = "draft"
@@ -226,7 +278,7 @@ func (r *FlowRow) classify(reopened time.Time, active bool) {
 }
 
 func eventTitle(e domain.ReviewEvent) string {
-	labels := map[string]string{"ready": "Готово к проверке", "assign": "Запрошено ревью", "remove": "Запрос снят", "review": "Комментарий к ревью", "approved": "Одобрено", "changes": "Запрошены изменения", "dismissed": "Ревью отозвано", "reopen": "PR открыт повторно", "closed": "PR закрыт", "merged": "PR объединён", "draft": "Переведено в черновик", "revision": "Изменена версия"}
+	labels := map[string]string{"team-assign": "Ревью запрошено у команды", "team-remove": "Снят запрос у команды", "ready": "Готово к проверке", "assign": "Запрошено ревью", "remove": "Запрос снят", "review": "Комментарий к ревью", "approved": "Одобрено", "changes": "Запрошены изменения", "dismissed": "Ревью отозвано", "reopen": "PR открыт повторно", "closed": "PR закрыт", "merged": "PR объединён", "draft": "Переведено в черновик", "revision": "Изменена версия"}
 	t := labels[e.Kind]
 	if t == "" {
 		t = e.Kind

@@ -15,6 +15,7 @@ import (
 )
 
 type ReviewPolicy struct {
+	Factors                                                                     []int
 	Hours, Monthly, Extra, PerPR, Reminder                                      int
 	Zone, Weekdays, Holidays                                                    string
 	Work                                                                        bool
@@ -31,7 +32,8 @@ type ReviewPolicy struct {
 
 func defaultPolicy() ReviewPolicy {
 	return ReviewPolicy{
-		Hours: 24, Monthly: 3, Extra: 12, PerPR: 1, Reminder: 3, Zone: "UTC", Weekdays: "12345", Start: 9, End: 18,
+		Factors: []int{5, 10, 30},
+		Hours:   24, Monthly: 3, Extra: 12, PerPR: 1, Reminder: 3, Zone: "UTC", Weekdays: "12345", Start: 9, End: 18,
 		Top: 3, Count: 3, Load: 6, Minimum: 15, Gap: 10, Weights: [6]float64{30, 20, 10, 10, 20, 10}, Sizes: [4]int{40, 150, 450, 1000}, Units: [5]float64{.5, 1, 2, 3, 5},
 		Penalize: true, HideFull: true, Telegram: true, NotifyAssign: true, NotifySoon: true, NotifyLate: true, NotifyChange: true, NotifyManager: true,
 	}
@@ -55,6 +57,14 @@ func (c ReviewPolicy) validate() error {
 	if e != nil || c.Zone == "" || c.Zone == "Local" || c.Start < 0 || c.Start >= c.End || c.End > 24 || !strings.ContainsAny(c.Weekdays, "1234567") || strings.Trim(c.Weekdays, "1234567") != "" || len(c.Holidays) > 2048 {
 		return invalid("проверьте часовой пояс и расписание")
 	}
+	if len(c.Managers) > 4096 {
+		return invalid("слишком много получателей")
+	}
+	for _, m := range strings.Split(c.Managers, ",") {
+		if strings.TrimSpace(m) != "" && !loginPattern.MatchString(reviewerLogin(m)) {
+			return invalid("проверьте логины получателей уведомлений")
+		}
+	}
 	for _, d := range strings.Split(c.Holidays, ",") {
 		if strings.TrimSpace(d) != "" {
 			if _, e := time.Parse(time.DateOnly, strings.TrimSpace(d)); e != nil {
@@ -64,6 +74,14 @@ func (c ReviewPolicy) validate() error {
 	}
 	if c.Hours < 1 || c.Hours > 720 || c.Monthly < 0 || c.Monthly > 100 || c.Extra < 1 || c.Extra > 720 || c.PerPR < 0 || c.PerPR > 100 || c.Reminder < 0 || c.Reminder > 720 || c.Top < 1 || c.Top > 10 || c.Count < 1 || c.Count > 1000 || c.Load <= 0 || c.Load > 10000 || c.Minimum < 0 || c.Minimum > 100 || c.Gap < 0 || c.Gap > 100 {
 		return invalid("проверьте лимиты и сроки")
+	}
+	if c.Factors != nil && len(c.Factors) != 3 {
+		return invalid("ожидаются три коэффициента сложности")
+	}
+	for _, v := range c.Factors {
+		if v < 0 || v > 10000 {
+			return invalid("коэффициенты сложности должны быть от 0 до 10 000")
+		}
 	}
 	for i, v := range c.Sizes {
 		if v < 1 || i > 0 && c.Sizes[i-1] >= v {
@@ -85,6 +103,17 @@ func (c ReviewPolicy) validate() error {
 	}
 	return nil
 }
+func (c ReviewPolicy) worksOn(day time.Time, holidays []string) bool {
+	return !c.Work || strings.ContainsRune(c.Weekdays, '1'+rune((int(day.Weekday())+6)%7)) && !slices.Contains(holidays, day.Format(time.DateOnly))
+}
+
+func (c ReviewPolicy) holidays() []string {
+	if c.Holidays == "" {
+		return nil
+	}
+	return strings.Split(strings.ReplaceAll(c.Holidays, " ", ""), ",")
+}
+
 func (c ReviewPolicy) deadline(t time.Time, h int) time.Time {
 	left := time.Duration(h) * time.Hour
 	if !c.Work {
@@ -92,10 +121,10 @@ func (c ReviewPolicy) deadline(t time.Time, h int) time.Time {
 	}
 	loc := c.location()
 	t = t.In(loc)
-	holidays := strings.Split(strings.ReplaceAll(c.Holidays, " ", ""), ",")
+	holidays := c.holidays()
 	for left > 0 {
 		y, m, d := t.Date()
-		if strings.ContainsRune(c.Weekdays, '1'+rune((int(t.Weekday())+6)%7)) && !slices.Contains(holidays, t.Format(time.DateOnly)) {
+		if c.worksOn(t, holidays) {
 			start, end := time.Date(y, m, d, c.Start, 0, 0, 0, loc), time.Date(y, m, d, c.End, 0, 0, 0, loc)
 			if t.Before(start) {
 				t = start
@@ -138,29 +167,45 @@ func (d *Member) unavailable(now, end time.Time, c ReviewPolicy) bool {
 	return (d.From == "" || d.From <= end.In(c.location()).Format(time.DateOnly)) && (d.Until == "" || d.Until >= now.In(c.location()).Format(time.DateOnly))
 }
 
-func (d *Member) availableDays(now time.Time, c ReviewPolicy) int {
-	days := 30
+func (d *Member) availableDays(now time.Time, c ReviewPolicy) (int, int) {
+	days, week := 30, 7
+	holidays := c.holidays()
+	local := now.In(c.location())
 	for i := 0; i < 30; i++ {
-		day := now.In(c.location()).AddDate(0, 0, -i)
+		day := local.AddDate(0, 0, -i)
 		absent := func(off Absence) bool { return !day.Before(off.From) && day.Before(off.To) }
-		if d.Disabled && (d.DisabledFrom.IsZero() || !day.Before(d.DisabledFrom)) ||
+		if !c.worksOn(day, holidays) || d.Disabled && (d.DisabledFrom.IsZero() || !day.Before(d.DisabledFrom)) ||
 			slices.ContainsFunc(d.Periods, absent) || slices.ContainsFunc(d.DisabledPeriods, absent) {
 			days--
+			if i < 7 {
+				week--
+			}
 		}
 	}
-	return days
+	return days, week
 }
 
 type Workload struct {
 	Saved, AccessMissing bool
 	Profile
-	Active, Week, Month, Late, Remaining, Days, Count, Violations int
-	Load, Limit, CompletedUnits                                   float64
-	Connection                                                    string
-	Available                                                     bool
-	Skills                                                        []string
+	Active, Week, Month, Late, Remaining, Days, WeekDays, Count, Violations int
+	Load, Limit, CompletedUnits, WeekUnits                                  float64
+	Connection                                                              string
+	Available                                                               bool
+	Skills                                                                  []string
 }
+
+// Convert completed work to daily shares of each individual limit. Recent
+// activity is included separately so one busy week is not hidden by a quiet month.
+func (w *Workload) recentLoad() float64 {
+	daily := func(count int, units float64, days int) float64 {
+		return (float64(count)/float64(w.Count) + units/w.Limit) / (2 * float64(max(1, days)))
+	}
+	return .65*daily(w.Month, w.CompletedUnits, w.Days) + .35*daily(w.Week, w.WeekUnits, w.WeekDays)
+}
+
 type Size struct {
+	Points                               int
 	TotalFiles, TotalAdded, TotalDeleted int
 	Label                                string
 	Units                                float64
@@ -186,6 +231,10 @@ func (c ReviewPolicy) size(p *domain.Pull) Size {
 	s := Size{}
 	langs, dirs := map[string]bool{}, map[string]bool{}
 	points := 0
+	factors := c.Factors
+	if len(factors) != 3 {
+		factors = defaultPolicy().Factors
+	}
 	for _, f := range p.Changes {
 		s.TotalFiles++
 		s.TotalAdded += max(0, f.Additions)
@@ -206,10 +255,11 @@ func (c ReviewPolicy) size(p *domain.Pull) Size {
 			dirs[d] = true
 		}
 		if l == "SQL" || strings.Contains(f.Path, "migration") {
-			points += 30
+			points += factors[2]
 		}
 	}
-	points += s.Added + s.Deleted + 5*s.Files + 10*max(0, len(dirs)-1)
+	points += s.Added + s.Deleted + factors[0]*s.Files + factors[1]*max(0, len(dirs)-1)
+	s.Points = points
 	i := 0
 	for i < 4 && points > c.Sizes[i] {
 		i++
@@ -224,6 +274,7 @@ func (c ReviewPolicy) size(p *domain.Pull) Size {
 }
 
 type Choice struct {
+	recent                        float64
 	Login, Reason                 string
 	Skill, Score, After, Relative float64
 	Files, Modules, Reviews       int
@@ -233,7 +284,7 @@ type Choice struct {
 
 func (f *flowBoard) rank(row *FlowRow, end time.Time) []Choice {
 	p, s, c := row.pr, row.Size, f.Policy
-	var list []Choice
+	list := make([]Choice, 0, len(f.People))
 	for k, w := range f.People {
 		d := f.state.Members[k]
 		x := Choice{Login: k, After: w.Load + s.Units, Previous: k == row.Previous}
@@ -272,16 +323,27 @@ func (f *flowBoard) rank(row *FlowRow, end time.Time) []Choice {
 		}
 		freshness := math.Exp2(-max(0, f.now.Sub(last).Hours()) / 24 / float64(max(1, f.halfLife)))
 		coverage := min(1, (float64(x.Files)+.5*float64(related))/float64(max(1, s.Files)))
-		x.Parts = [6]float64{coverage * (.6 + .4*freshness), float64(matches) / float64(max(1, len(s.Languages))), 1 - math.Exp(-float64(experience[""])/10), 1 - math.Exp(-float64(x.Reviews)/3), max(0, 1-x.Relative), 1 / (1 + (w.CompletedUnits+float64(w.Week)+.25*float64(w.Month))/float64(max(1, w.Days)))}
+		recent := w.recentLoad()
+		if c.Weights[5] > 0 {
+			x.recent = recent
+		}
+		x.Parts = [6]float64{
+			coverage * (.6 + .4*freshness),
+			float64(matches) / float64(max(1, len(s.Languages))),
+			1 - math.Exp(-float64(experience[""])/10),
+			1 - math.Exp(-float64(x.Reviews)/3),
+			max(0, 1-x.Relative),
+			1 / (1 + recent),
+		}
 		total := 0.
 		for i, v := range c.Weights {
 			total += v
 			x.Score += v * x.Parts[i]
 			if i == 3 {
-				x.Skill = 100 * x.Score / total
+				x.Skill = min(100, 100*x.Score/total)
 			}
 		}
-		x.Score = 100 * x.Score / total
+		x.Score = min(100, 100*x.Score/total)
 		if c.Penalize {
 			x.Score /= 1 + .25*float64(w.Violations)
 		}
@@ -337,7 +399,7 @@ func balance(list []Choice, gap float64) {
 			j++
 		}
 		slices.SortFunc(list[i:j], func(a, b Choice) int {
-			return cmp.Or(cmp.Compare(a.Relative, b.Relative), cmp.Compare(b.Score, a.Score), strings.Compare(a.Login, b.Login))
+			return cmp.Or(cmp.Compare(a.Relative, b.Relative), cmp.Compare(a.recent, b.recent), cmp.Compare(b.Score, a.Score), strings.Compare(a.Login, b.Login))
 		})
 		i = j
 	}

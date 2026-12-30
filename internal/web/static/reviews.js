@@ -272,7 +272,7 @@
       "",
     );
     if (b.GitHub) anchor(summary, repo, b.Repo);
-    else el(summary, "strong", repo || "Code Review");
+    else el(summary, "strong", repo || b.Name || "Code Review");
     small(summary, "Синхронизация · " + date(b.Updated));
     button(head, dev ? "Моя статистика" : "Разработчики", people);
     if (admin) {
@@ -370,7 +370,8 @@
       const stats = div(row, "flow-info");
       if (s.Label !== "?") {
         el(stats, "span", s.Label + " · " + s.Units + " ед.", "pr-tag").title =
-          "Расчёт по " +
+          s.Points +
+          " баллов сложности · расчёт по " +
           s.Files +
           " из " +
           s.TotalFiles +
@@ -409,6 +410,8 @@
               "Нет данных о кандидатах",
           );
       } else {
+        for (const team of r.Teams || [])
+          small(who, "Команда GitHub · " + team);
         for (const x of r.Cycles || []) cycle(who, x);
         if (mode === "archive")
           small(
@@ -623,14 +626,40 @@
         " · " +
         (r.Size.Modules || []).join(", "),
     );
+    for (const team of r.Teams || [])
+      small(
+        p,
+        "Ревью запрошено у команды " +
+          team +
+          " в GitHub. Персональный дедлайн не установлен.",
+      );
     for (let x of r.Cycles || []) {
       let part = box(p);
       cycle(part, x);
       if (!x.UnknownStart && !x.AwaitingDetails)
         small(part, "Дедлайн " + date(x.Due) + " · " + (x.Comment || ""));
-      if (x.Result || x.AwaitingDetails || r.Confirming) continue;
+      if (x.AwaitingDetails || r.Confirming) continue;
       const cmd = (Action, more = {}) =>
         mutate({ Action, Cycle: x.ID, IID: r.IID, Login: x.Login, ...more });
+      if (
+        !dev &&
+        !x.Verified &&
+        !x.UnknownStart &&
+        (!x.Result
+          ? Date.now() > Date.parse(x.Due)
+          : ["approved", "changes", "review"].includes(x.Result) &&
+            Date.parse(x.Finished) > Date.parse(x.Due))
+      ) {
+        button(
+          part,
+          "Подтвердить просрочку",
+          () =>
+            confirm(
+              "Убедились, что технические ошибки и сбои уведомлений исключены?",
+            ) && cmd("verify"),
+        );
+      }
+      if (x.Result) continue;
       if (
         b.Self === x.Login &&
         x.CanExtend &&
@@ -662,13 +691,6 @@
           if (confirm("Изменить дедлайн без списания продления?"))
             return cmd("deadline", { Due: new Date(edit.Due).toISOString() });
         });
-        if (!x.Verified && Date.now() > Date.parse(x.Due))
-          button(
-            part,
-            "Подтвердить просрочку",
-            () =>
-              confirm("Проблемы с уведомлением исключены?") && cmd("verify"),
-          );
       }
     }
     if (r.Tab === "queue" && !r.NeedsSync && !r.Confirming) choose(p, r, b);
@@ -703,11 +725,13 @@
     hours.max = "720";
     hours.step = "1";
     hours.required = true;
+    const planned = small(p, "Ожидаемый дедлайн · " + date(b.PlannedDue));
     let request = 0;
     hours.onchange = async () => {
       try {
         const id = ++request;
         items.replaceChildren();
+        planned.textContent = "";
         if (!hours.reportValidity()) return;
         small(items, "Пересчитываю доступность…");
         const fresh = await api({
@@ -720,6 +744,7 @@
         if (!fresh.Rows?.length || fresh.Rows[0].Confirming)
           throw Error("Состояние PR изменилось. Откройте его ещё раз.");
         b = fresh;
+        planned.textContent = "Ожидаемый дедлайн · " + date(b.PlannedDue);
         r = fresh.Rows[0];
         draw();
       } catch (e) {
@@ -1020,7 +1045,7 @@
         );
         button(p, "Переназначить ревью вручную", () => {
           modal.close();
-          q = { Tab: "active", Reviewer: w.Login };
+          q = { Tab: "active", Reviewer: "@" + w.Login };
           return load();
         });
         const active = div(p, "flow-list");
@@ -1028,7 +1053,7 @@
           const page = await api({
             View: "list",
             Tab: "active",
-            Reviewer: w.Login,
+            Reviewer: "@" + w.Login,
           });
           active.replaceChildren();
           for (const row of page.Rows || []) {
@@ -1075,6 +1100,34 @@
             throw Error("Сначала снимите все назначения");
           if (!(Keep = confirm("Оставить текущие назначения?"))) return;
         }
+        if (
+          d.Status === "fired" &&
+          w?.Status !== "fired" &&
+          !confirm(
+            "Закрыть доступ @" +
+              d.Login +
+              " и отключить Telegram? История останется в проекте.",
+          )
+        )
+          return;
+        if (
+          admin &&
+          d.Status !== "fired" &&
+          d.User &&
+          (d.User !== w?.User ||
+            d.Role !== w?.Role ||
+            (d.Role === "manager" && d.Team !== w?.Team)) &&
+          !confirm(
+            "Предоставить " +
+              d.User +
+              " доступ к Code Review как " +
+              (d.Role === "manager"
+                ? "менеджеру команды " + d.Team
+                : "разработчику @" + d.Login) +
+              "?",
+          )
+        )
+          return;
         await mutate({ Action: "member", Member: d, Create: !w, Keep });
       });
     }
@@ -1427,6 +1480,22 @@
         " · синхронизация " +
         date(board.Updated),
     );
+    if (data.GitHub) {
+      small(
+        p,
+        "GitHub Webhook · " +
+          (data.Webhook ? "секрет задан" : "секрет не задан"),
+      );
+      const hook = el(
+        p,
+        "code",
+        location.origin +
+          url
+            .replace("/api/projects/", "/hooks/github/")
+            .replace(/\/reviews$/, ""),
+      );
+      hook.title = "Адрес для настройки в GitHub. Требуется публичный HTTPS.";
+    }
     button(p, "Проверить подключения", async () =>
       toast((await api({ Action: "check" })).Message),
     );
@@ -1469,6 +1538,7 @@
     });
     for (let [key, labels] of Object.entries({
       Weights: ["Файлы", "Стек", "Репозиторий", "Ревью", "Ёмкость", "Баланс"],
+      Factors: ["За файл", "За дополнительный каталог", "За SQL или миграцию"],
       Sizes: ["XS", "S", "M", "L"],
       Units: ["XS", "S", "M", "L", "XL"],
     })) {
@@ -1477,13 +1547,14 @@
         "h3",
         {
           Weights: "Веса",
+          Factors: "Баллы сверх числа изменённых строк",
           Sizes: "Верхние пороги сложности",
           Units: "Единицы нагрузки",
         }[key],
       );
       labels.forEach((t, i) => field(dist, t, cfg[key], i, "number"));
     }
-    section("Уведомления", {
+    const noticeGroup = section("Уведомления", {
       Telegram: "Включить Telegram",
       NotifyAssign: "Назначение",
       NotifySoon: "Приближение срока",
@@ -1492,6 +1563,10 @@
       NotifyManager: "Сообщать менеджерам",
       Managers: "GitHub-логины получателей через запятую",
     });
+    small(
+      noticeGroup,
+      "При пустом списке уведомления о проблемах получают менеджеры команды проверяющего.",
+    );
     let bar = div(p);
     primary(bar, "Сохранить", () => mutate({ Action: "policy", Policy: cfg }));
     button(

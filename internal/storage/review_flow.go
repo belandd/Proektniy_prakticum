@@ -158,3 +158,37 @@ func (s *Store) PullMeta(ctx context.Context, id int64) (domain.PullCache, error
 	}
 	return m, json.Unmarshal([]byte(b), &m)
 }
+
+// ReviewInvitations only exposes the title and review link. Full project
+// access is separate and still belongs to the project owner.
+func (s *Store) ReviewInvitations(ctx context.Context, u domain.User) ([]domain.Project, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.name FROM projects p
+ JOIN review_flow r ON p.id=r.project_id
+ WHERE coalesce(p.owner_id,0)<>? AND EXISTS (
+   SELECT 1 FROM json_each(r.payload,'$.Members') m
+   WHERE json_extract(m.value,'$.User')=? COLLATE NOCASE
+     AND json_extract(m.value,'$.Status')<>'fired'
+ ) ORDER BY p.name,p.id`, u.ID, u.Login)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Project
+	for rows.Next() {
+		var p domain.Project
+		if err := rows.Scan(&p.ID, &p.Name); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// WakeReviewNotices picks up work queued while the bot was not configured.
+// Delivery still observes the due date, backoff and the current review state.
+func (s *Store) WakeReviewNotices(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE review_flow SET next_run=0 WHERE next_run>0 AND EXISTS (
+ SELECT 1 FROM json_each(payload,'$.Jobs') j WHERE json_extract(j.value,'$.Done')=0
+ )`)
+	return err
+}

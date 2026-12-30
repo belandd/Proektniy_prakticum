@@ -38,12 +38,13 @@ func (x *Cycle) active() bool { return x.Result == "" }
 func (x *Cycle) done() bool   { return isReview(x.Result) }
 
 type flowState struct {
-	Pending map[int]reviewIntent
-	Policy  ReviewPolicy
-	Members map[string]*Member
-	Cycles  []*Cycle
-	Events  []FlowEvent
-	Jobs    []*notice
+	BotRetryAt time.Time
+	Pending    map[int]reviewIntent
+	Policy     ReviewPolicy
+	Members    map[string]*Member
+	Cycles     []*Cycle
+	Events     []FlowEvent
+	Jobs       []*notice
 }
 
 func newFlow() *flowState {
@@ -87,6 +88,8 @@ func (s *flowState) extend(x *Cycle, who string, now, expected time.Time) error 
 }
 
 type FlowRow struct {
+	current                                  map[string]*Cycle
+	Teams                                    []string
 	Confirming                               bool
 	expectedRemote                           []string
 	expectAck                                bool
@@ -104,28 +107,30 @@ type FlowRow struct {
 	assigned                                 []string
 }
 type flowBoard struct {
-	Scarce                    map[string]int
-	ExtensionDates            []time.Time
-	Repo, Role, Self, Warning string
-	Updated, RetryAt          time.Time
-	Incomplete                int
-	GitHub, Bot, Publish      bool
-	Policy                    ReviewPolicy
-	People                    map[string]*Workload
-	Rows                      []*FlowRow
-	Counts                    map[string]int
-	Total                     int
-	Events                    []FlowEvent
-	Link, Message             string
-	Preview                   []ImportRow
-	Stats                     []Completion
-	state                     *flowState
-	meta                      domain.PullCache
-	index                     reviewIndex
-	now                       time.Time
-	halfLife                  int
-	github                    bool
-	byID                      map[int]*FlowRow
+	PlannedDue                      time.Time
+	Webhook                         bool
+	Scarce                          map[string]int
+	ExtensionDates                  []time.Time
+	Repo, Role, Self, Warning, Name string
+	Updated, RetryAt                time.Time
+	Incomplete                      int
+	GitHub, Bot, Publish            bool
+	Policy                          ReviewPolicy
+	People                          map[string]*Workload
+	Rows                            []*FlowRow
+	Counts                          map[string]int
+	Total                           int
+	Events                          []FlowEvent
+	Link, Message                   string
+	Preview                         []ImportRow
+	Stats                           []Completion
+	state                           *flowState
+	meta                            domain.PullCache
+	index                           reviewIndex
+	now                             time.Time
+	halfLife                        int
+	github                          bool
+	byID                            map[int]*FlowRow
 }
 type Completion struct {
 	UnknownStart bool
@@ -199,7 +204,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 	}
 	pulls, audit, cfg, m := snapshot.pulls, snapshot.audit, snapshot.cfg, snapshot.meta
 	github := p.Provider != domain.ProviderT1Code && provider.NewGitHub(p.RepoURL, "") != nil
-	f := &flowBoard{Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: botReady(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
+	f := &flowBoard{Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: botReady(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
 	if github && m.AccessError != "" {
 		f.Warning += " · Участники GitHub. " + m.AccessError
 	}
@@ -214,7 +219,8 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 		if d == nil {
 			d = &Member{Profile: Profile{Login: k, Name: name, Status: "active"}}
 		}
-		w := &Workload{Saved: s.Members[k] != nil, Profile: d.Profile, Count: d.MaxReviews, Limit: d.MaxLoad, Connection: "Не подключён", Available: !d.unavailable(now, now, s.Policy), Days: d.availableDays(now, s.Policy), Skills: snapshot.skills[k]}
+		w := &Workload{Saved: s.Members[k] != nil, Profile: d.Profile, Count: d.MaxReviews, Limit: d.MaxLoad, Connection: "Не подключён", Available: !d.unavailable(now, now, s.Policy), Skills: snapshot.skills[k]}
+		w.Days, w.WeekDays = d.availableDays(now, s.Policy)
 		if w.Count == 0 {
 			w.Count = s.Policy.Count
 		}
@@ -258,7 +264,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 		}
 	}
 	for _, pr := range pulls {
-		r := &FlowRow{NeedsSync: !pr.EventsOK || !pr.FilesOK || pr.MissingCommits, IID: pr.IID, Title: pr.Title, URL: pr.URL, Author: pr.AuthorLogin, Created: pr.CreatedAt, State: pr.State, Size: s.Policy.size(pr), pr: pr, assigned: pr.Remote, expectedRemote: pr.Remote}
+		r := &FlowRow{Teams: pr.RemoteTeams, NeedsSync: !pr.EventsOK || !pr.FilesOK || pr.MissingCommits, IID: pr.IID, Title: pr.Title, URL: pr.URL, Author: pr.AuthorLogin, Created: pr.CreatedAt, State: pr.State, Size: s.Policy.size(pr), pr: pr, assigned: pr.Remote, expectedRemote: pr.Remote}
 		if v, ok := last[r.IID]; ok && (v.Mode == "local" || v.At.After(pr.Fetched)) {
 			r.assigned = v.After
 			r.lastChange = v.At
@@ -322,6 +328,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 			}
 			if x.Finished.After(now.AddDate(0, 0, -7)) {
 				w.Week++
+				w.WeekUnits += x.Units
 			}
 			f.Stats = append(f.Stats, Completion{x.UnknownStart, x.Login, x.Finished, x.Finished.Sub(x.Start).Hours(), x.Units, !x.Finished.After(x.Due), len(x.Extensions)})
 		}

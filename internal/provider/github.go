@@ -157,11 +157,12 @@ type ghPR struct {
 	Draft              bool
 	Head, Base         struct{ Ref, SHA string }
 	User               ghUser
-	Reviewers          []ghUser   `json:"requested_reviewers"`
-	Created            time.Time  `json:"created_at"`
-	Updated            time.Time  `json:"updated_at"`
-	Merged             *time.Time `json:"merged_at"`
-	Closed             *time.Time `json:"closed_at"`
+	Teams              []struct{ Slug string } `json:"requested_teams"`
+	Reviewers          []ghUser                `json:"requested_reviewers"`
+	Created            time.Time               `json:"created_at"`
+	Updated            time.Time               `json:"updated_at"`
+	Merged             *time.Time              `json:"merged_at"`
+	Closed             *time.Time              `json:"closed_at"`
 }
 
 func human(login, author string) bool {
@@ -255,11 +256,15 @@ func (g *GitHub) Pulls(ctx context.Context, old []*domain.Pull, meta *domain.Pul
 }
 
 type ghEvent struct {
-	ID                              int64
-	HTML_URL, Commit_ID             string
-	Dismissed_review                struct{ Review_id int64 }
+	ID                  int64
+	HTML_URL, Commit_ID string
+	Dismissed_review    struct {
+		Review_id int64
+		State     string
+	}
 	Event, State, SHA               string
 	Actor, User, Requested_reviewer ghUser
+	Requested_team                  struct{ Slug string }
 	Created_at, Submitted_at        time.Time
 }
 
@@ -285,6 +290,7 @@ func (g *GitHub) details(ctx context.Context, p *domain.Pull) error {
 		var shas []string
 		err := ghPages(ctx, g, fmt.Sprintf("/issues/%d/timeline", p.IID), func(e ghEvent) bool {
 			kind, at, u := e.Event, e.Created_at, e.Actor
+			previous := ""
 			switch kind {
 			case "reviewed":
 				at, u = e.Submitted_at, e.User
@@ -306,13 +312,29 @@ func (g *GitHub) details(ctx context.Context, p *domain.Pull) error {
 			case "review_dismissed":
 				kind = "dismissed"
 				e.ID = e.Dismissed_review.Review_id
-			case "review_requested":
-				if e.Requested_reviewer.Login == "" {
-					return true
+				switch strings.ToUpper(e.Dismissed_review.State) {
+				case "APPROVED":
+					previous = "approved"
+				case "CHANGES_REQUESTED":
+					previous = "changes"
+				case "COMMENTED":
+					previous = "review"
 				}
+			case "review_requested":
 				kind = "assign"
+				if e.Requested_reviewer.Login == "" {
+					if e.Requested_team.Slug == "" {
+						return true
+					}
+					kind = "team-assign"
+					e.Requested_reviewer.Login = e.Requested_team.Slug
+				}
 			case "review_request_removed":
 				kind = "remove"
+				if e.Requested_team.Slug != "" {
+					kind = "team-remove"
+					e.Requested_reviewer.Login = e.Requested_team.Slug
+				}
 			case "ready_for_review":
 				kind = "ready"
 			case "committed":
@@ -330,7 +352,7 @@ func (g *GitHub) details(ctx context.Context, p *domain.Pull) error {
 				return true
 			}
 			if !at.IsZero() {
-				events = append(events, domain.ReviewEvent{Kind: kind, URL: e.HTML_URL, Commit: e.Commit_ID, ReviewID: e.ID, Actor: strings.ToLower(u.Login), Target: strings.ToLower(e.Requested_reviewer.Login), At: at.UTC()})
+				events = append(events, domain.ReviewEvent{Kind: kind, Submitted: e.Event == "reviewed", PreviousResult: previous, URL: e.HTML_URL, Commit: e.Commit_ID, ReviewID: e.ID, Actor: strings.ToLower(u.Login), Target: strings.ToLower(e.Requested_reviewer.Login), At: at.UTC()})
 			}
 			return true
 		})
@@ -437,16 +459,24 @@ func githubSummary(m ghPR, p *domain.Pull, meta *domain.PullCache) *domain.Pull 
 		}
 	}
 	slices.Sort(reviewers)
+	var teams []string
+	for _, team := range m.Teams {
+		if team.Slug != "" {
+			teams = append(teams, team.Slug)
+		}
+	}
+	slices.Sort(teams)
 	filesChanged := m.Head.SHA != p.HeadSHA || m.Base.Ref != p.Target || m.Head.SHA == "" && !m.Updated.Equal(p.Updated)
 	if filesChanged {
 		p.FilesOK = false
 	}
-	if filesChanged || !slices.Equal(reviewers, p.Remote) || m.Draft != p.Draft || !m.Updated.Equal(p.Updated) || (p.State == "opened") != (m.State == "open") {
+	if filesChanged || !slices.Equal(teams, p.RemoteTeams) || !slices.Equal(reviewers, p.Remote) || m.Draft != p.Draft || !m.Updated.Equal(p.Updated) || (p.State == "opened") != (m.State == "open") {
 		p.EventsOK = false
 		p.MissingCommits = true
 	}
 	p.BaseSHA = m.Base.SHA
 	p.Remote = reviewers
+	p.RemoteTeams = teams
 	state := "opened"
 	if m.Merged != nil {
 		state = "merged"

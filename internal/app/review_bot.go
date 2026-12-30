@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,37 +19,55 @@ import (
 	"teampulse/internal/domain"
 )
 
+var botName = regexp.MustCompile(`^@?[a-zA-Z0-9_]{1,32}$`)
+
 func botReady() bool {
-	return os.Getenv("TELEGRAM_BOT_TOKEN") != "" && os.Getenv("TELEGRAM_BOT_USERNAME") != ""
+	return os.Getenv("TELEGRAM_BOT_TOKEN") != "" && botName.MatchString(os.Getenv("TELEGRAM_BOT_USERNAME"))
 }
 
 var telegramClient = http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 func telegram(ctx context.Context, method string, input, out any) bool {
+	ok, _ := telegramRequest(ctx, method, input, out)
+	return ok
+}
+
+// Never return transport errors: the Bot API embeds credentials in the URL.
+func telegramRequest(ctx context.Context, method string, input, out any) (bool, time.Duration) {
 	if !botReady() {
-		return false
+		return false, 0
 	}
 	body, e := json.Marshal(input)
 	if e != nil {
-		return false
+		return false, 0
 	}
 	req, e := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+os.Getenv("TELEGRAM_BOT_TOKEN")+"/"+method, bytes.NewReader(body))
 	if e != nil {
-		return false
+		return false, 0
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	res, e := telegramClient.Do(req)
 	if e != nil {
-		return false
+		return false, 0
 	}
 	defer res.Body.Close()
 	var response struct {
-		OK     bool
-		Result json.RawMessage
+		OK         bool
+		Result     json.RawMessage
+		Parameters struct {
+			RetryAfter int32 `json:"retry_after"`
+		}
 	}
-	return json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&response) == nil && response.OK && (out == nil || json.Unmarshal(response.Result, out) == nil)
+	if json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&response) != nil {
+		return false, 0
+	}
+	if !response.OK || res.StatusCode < 200 || res.StatusCode >= 300 {
+		return false, time.Duration(response.Parameters.RetryAfter) * time.Second
+	}
+	return out == nil || json.Unmarshal(response.Result, out) == nil, 0
 }
+
 func digest(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
 func (s *flowState) link(id int64, k string, now time.Time) (string, error) {
 	d := s.Members[k]
@@ -63,13 +83,14 @@ func (s *flowState) bind(raw string, chat, user int64, now time.Time) bool {
 	if chat <= 0 || user != chat {
 		return false
 	}
+	hash := digest(raw)
 	for _, d := range s.Members {
-		if d.TGUser == user && d.Token != digest(raw) {
+		if d.TGUser == user && d.Token != hash {
 			return false
 		}
 	}
 	for k, d := range s.Members {
-		if d.Status != "fired" && d.Token == digest(raw) && now.Before(d.Expires) {
+		if d.Status != "fired" && d.Token == hash && now.Before(d.Expires) {
 			d.Chat = chat
 			d.TGUser = user
 			d.Token = ""
@@ -88,9 +109,50 @@ type notice struct {
 	Done            bool
 }
 
+func (c ReviewPolicy) notify(kind string) bool {
+	if !c.Telegram {
+		return false
+	}
+	if strings.HasPrefix(kind, "manager-") {
+		return c.NotifyManager
+	}
+	switch kind {
+	case "assign":
+		return c.NotifyAssign
+	case "change", "cancel":
+		return c.NotifyChange
+	case "soon":
+		return c.NotifySoon
+	case "late":
+		return c.NotifyLate
+	default:
+		return true
+	}
+}
+
+// Explicit recipients supersede the automatic fallback to the reviewer's
+// team leads. Recheck membership at delivery in case a team has changed.
+func (s *flowState) managersFor(login string) []string {
+	var recipients []string
+	if strings.TrimSpace(s.Policy.Managers) != "" {
+		for _, v := range strings.Split(s.Policy.Managers, ",") {
+			if k := reviewerLogin(v); k != "" && k != login && !slices.Contains(recipients, k) {
+				recipients = append(recipients, k)
+			}
+		}
+	} else if w := s.Members[login]; w != nil && w.Team != "" {
+		for k, m := range s.Members {
+			if k != login && m.Team == w.Team && m.Role == "manager" && m.Status != "fired" {
+				recipients = append(recipients, k)
+			}
+		}
+	}
+	return recipients
+}
+
 func (s *flowState) enqueue(x *Cycle, kind string, now time.Time) {
 	c := s.Policy
-	if !c.Telegram || kind == "assign" && !c.NotifyAssign || (kind == "change" || kind == "cancel") && !c.NotifyChange || kind == "soon" && !c.NotifySoon || kind == "late" && !c.NotifyLate {
+	if !c.Telegram {
 		return
 	}
 	push := func(k, kind string) bool {
@@ -102,24 +164,27 @@ func (s *flowState) enqueue(x *Cycle, kind string, now time.Time) {
 		s.Jobs = append(s.Jobs, &notice{Cycle: x.ID, Kind: kind, Recipient: k, Due: x.Due, Next: now})
 		return true
 	}
-	if kind != "problem" {
+	if kind != "problem" && c.notify(kind) {
 		if !push(x.Login, kind) {
 			return
 		}
 		if d := s.Members[x.Login]; d == nil || d.Chat == 0 || !botReady() {
 			x.Delivery = "Telegram не подключён"
+			x.Technical = true
 		} else {
 			x.Delivery = "В очереди"
 		}
 	}
 	if c.NotifyManager && (kind == "late" || kind == "problem" || x.Delivery == "Telegram не подключён") {
-		for _, k := range strings.Split(c.Managers, ",") {
-			if k = strings.TrimSpace(k); k != "" && k != x.Login {
-				push(k, "manager-"+kind)
-			}
+		for _, k := range s.managersFor(x.Login) {
+			push(k, "manager-"+kind)
 		}
 	}
 }
+func reviewerLogin(k string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(k), "@"))
+}
+
 func (s *flowState) schedule(now time.Time) {
 	for _, x := range s.Cycles {
 		if _, pending := s.Pending[x.IID]; pending || !x.active() || x.AwaitingDetails {
@@ -138,12 +203,21 @@ func (s *flowState) schedule(now time.Time) {
 	}
 }
 func (j *notice) valid(x *Cycle) bool {
-	return j.Kind == "cancel" || x.active() && !x.AwaitingDetails && j.Due.Equal(x.Due) && (!x.Late || j.Kind != "soon" && j.Kind != "assign" && j.Kind != "change")
+	if j.Kind == "cancel" {
+		return x.Result == "cancelled"
+	}
+	if !x.active() || x.AwaitingDetails || !j.Due.Equal(x.Due) {
+		return false
+	}
+	if x.Late {
+		return j.Kind == "late" || j.Kind == "manual" || j.Kind == "manager-late" || j.Kind == "manager-problem"
+	}
+	return true
 }
 func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) error {
 	s := f.state
 	now := f.now
-	if !s.Policy.Telegram || !botReady() {
+	if !s.Policy.Telegram || !botReady() || s.BotRetryAt.After(now) {
 		return nil
 	}
 	dirty := false
@@ -157,16 +231,16 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 		if _, pending := s.Pending[x.IID]; pending {
 			continue
 		}
-		if !j.valid(x) || r == nil {
+		manager := strings.HasPrefix(j.Kind, "manager-")
+		if !j.valid(x) || r == nil || !s.Policy.notify(j.Kind) || manager && !slices.Contains(s.managersFor(x.Login), j.Recipient) {
 			j.Done = true
 			dirty = true
 			continue
 		}
 		d := s.Members[j.Recipient]
-		if d == nil || d.Chat == 0 || d.Status == "fired" {
+		if d == nil || d.Chat == 0 || d.TGUser != d.Chat || d.Status == "fired" {
 			continue
 		}
-		manager := strings.HasPrefix(j.Kind, "manager-")
 		title := map[string]string{"assign": "🔍 Вам назначено Code Review", "change": "Вам передано Code Review", "cancel": "Назначение отменено", "soon": "⚠️ Напоминание о Code Review", "manual": "Напоминание менеджера", "late": "🔴 Просрочено Code Review", "extended": fmt.Sprintf("✅ Срок продлён на %d ч", x.Terms.Extra), "deadline": "Дедлайн изменён"}[j.Kind]
 		if manager {
 			title = "Проверьте назначение @" + x.Login + " · " + x.Delivery
@@ -174,7 +248,17 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 				title += " · Просрочено"
 			}
 		}
-		msg := fmt.Sprintf("%s\n#%d — %s\n%s · @%s\nФайлов %d · %s", title, r.IID, r.Title, f.Repo, r.Author, r.Size.Files, r.Size.Label)
+		repo := f.Name
+		if f.GitHub {
+			repo = f.Repo
+		}
+		msg := fmt.Sprintf("%s\n#%d — %s\n%s · @%s", title, r.IID, r.Title, repo, r.Author)
+		if r.pr.FilesOK {
+			msg += fmt.Sprintf("\nФайлов %d · %s", r.Size.TotalFiles, r.Size.Label)
+		}
+		if j.Kind == "late" {
+			msg += "\nЗавершите проверку или свяжитесь с ответственным менеджером."
+		}
 		buttons := [][]map[string]string{}
 		if strings.HasPrefix(r.URL, "https://") {
 			buttons = append(buttons, []map[string]string{{"text": "Открыть PR", "url": r.URL}})
@@ -188,7 +272,7 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 			}
 			buttons = append(buttons, []map[string]string{{"text": "Мои ревью", "callback_data": "reviews"}})
 		}
-		ok := telegram(ctx, "sendMessage", map[string]any{"chat_id": d.Chat, "text": msg, "reply_markup": map[string]any{"inline_keyboard": buttons}}, nil)
+		ok, retryAfter := telegramRequest(ctx, "sendMessage", map[string]any{"chat_id": d.Chat, "text": msg, "reply_markup": map[string]any{"inline_keyboard": buttons}}, nil)
 		j.Attempts++
 		j.Done = ok || j.Attempts >= 6
 		status := "Отправлено"
@@ -197,7 +281,10 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 				x.Technical = true
 			}
 			status = "Ошибка отправки"
-			j.Next = now.Add(time.Minute << j.Attempts)
+			j.Next = now.Add(max(retryAfter, time.Minute<<(j.Attempts-1)))
+			if retryAfter > 0 {
+				s.BotRetryAt = now.Add(retryAfter)
+			}
 			if !manager {
 				if j.Kind == "late" {
 					x.Verified = false
@@ -214,7 +301,7 @@ func (f *flowBoard) deliver(ctx context.Context, id int64, save func() error) er
 		}
 		dirty = false
 		sent++
-		if sent >= 5 {
+		if sent >= 5 || retryAfter > 0 {
 			break
 		}
 	}
@@ -295,7 +382,10 @@ func (a *App) pollTelegram(ctx context.Context, projects []domain.Project) error
 	return nil
 }
 func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, callback string) (string, error) {
-	cmd, raw, _ := strings.Cut(m.Text, " ")
+	if m.Chat.Type != "private" || m.From.ID <= 0 || m.From.ID != m.Chat.ID {
+		return "", nil
+	}
+	cmd, raw, _ := strings.Cut(strings.TrimSpace(m.Text), " ")
 	var id, n, stamp int64
 	if cmd == "/start" && !strings.HasPrefix(raw, strconv.FormatInt(p.ID, 10)+"_") {
 		return "", nil
@@ -342,8 +432,15 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 			}
 			return replyQueued, a.Store.SaveFlow(ctx, p.ID, v, s, nil)
 		}
+		var board *flowBoard
+		if cmd == "/reviews" || cmd == "/stats" {
+			board, e = a.loadBoard(ctx, p, s, now)
+			if e != nil {
+				return "", e
+			}
+		}
 		active, done, late := 0, 0, 0
-		list := ""
+		var list strings.Builder
 		for _, x := range s.Cycles {
 			if x.Login == k {
 				if x.done() {
@@ -352,25 +449,34 @@ func (a *App) botCommand(ctx context.Context, p domain.Project, m tgMessage, cal
 				if x.active() {
 					active++
 					if _, pending := s.Pending[x.IID]; pending || x.AwaitingDetails {
-						list += fmt.Sprintf("#%d · загружается история\n", x.IID)
+						fmt.Fprintf(&list, "#%d · загружается история\n", x.IID)
 						continue
 					}
 					if now.After(x.Due) {
 						late++
 					}
-					list += fmt.Sprintf("#%d · %s\n", x.IID, x.Due.In(x.Terms.location()).Format("02.01 15:04 MST"))
+					if cmd == "/reviews" {
+						fmt.Fprintf(&list, "#%d · %s", x.IID, x.Due.In(x.Terms.location()).Format("02.01 15:04 MST"))
+						if r := board.byID[x.IID]; r != nil {
+							fmt.Fprintf(&list, " · %s", r.Title)
+							if strings.HasPrefix(r.URL, "https://") {
+								fmt.Fprintf(&list, "\n%s", r.URL)
+							}
+						}
+						list.WriteByte('\n')
+					}
 				}
 			}
 		}
 		switch cmd {
 		case "/reviews":
-			return fmt.Sprintf("Активных %d\n%s", active, list), nil
+			return fmt.Sprintf("Активных %d\n%s", active, list.String()), nil
 		case "/limits":
 			return fmt.Sprintf("Продлений осталось %d из %d", s.remaining(k, now, s.Policy), s.Policy.Monthly), nil
 		case "/stats":
 			return fmt.Sprintf("Активных %d · выполнено %d · просрочено %d", active, done, late), nil
 		default:
-			return "/start — привязать по ссылке\n/reviews — назначения\n/limits — продления\n/stats — статистика", nil
+			return "/start — привязать по ссылке\n/reviews — назначения\n/limits — продления\n/stats — статистика\n/help — справка", nil
 		}
 	}
 	return "", nil

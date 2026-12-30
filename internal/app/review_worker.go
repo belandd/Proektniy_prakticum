@@ -13,7 +13,14 @@ import (
 
 // Опрос Telegram и расчёт сроков не ждут долгой загрузки списка PR.
 func (a *App) StartReviews(ctx context.Context) {
-	a.wg.Go(func() { a.runReviewLoop(ctx, 10*time.Second, a.reviewTick) })
+	a.wg.Go(func() {
+		if botReady() {
+			if err := a.Store.WakeReviewNotices(ctx); err != nil {
+				a.Log.Warn("review notifications", "err", err)
+			}
+		}
+		a.runReviewLoop(ctx, 10*time.Second, a.reviewTick)
+	})
 	a.wg.Go(func() { a.runReviewLoop(ctx, 10*time.Second, a.syncReviewProject) })
 	if botReady() {
 		a.wg.Go(func() {
@@ -139,8 +146,12 @@ func (s *flowState) nextRun(now time.Time) time.Time {
 			if _, pending := s.Pending[s.Cycles[j.Cycle-1].IID]; j.Done || pending {
 				continue
 			}
-			if d := s.Members[j.Recipient]; d != nil && d.Chat != 0 && d.Status != "fired" {
-				earlier(j.Next)
+			if d := s.Members[j.Recipient]; d != nil && d.Chat != 0 && d.Chat == d.TGUser && d.Status != "fired" {
+				if s.BotRetryAt.After(j.Next) {
+					earlier(s.BotRetryAt)
+				} else {
+					earlier(j.Next)
+				}
 			}
 		}
 	}

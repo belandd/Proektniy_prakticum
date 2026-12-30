@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -96,6 +97,7 @@ func (f *flowBoard) page(q FlowRequest) {
 		f.Stats = nil
 	}
 	if q.View == "settings" {
+		f.Webhook = f.Role == "admin" && os.Getenv("GITHUB_WEBHOOK_SECRET") != ""
 		f.Rows = nil
 		f.Counts = nil
 		f.People = nil
@@ -111,13 +113,17 @@ func (f *flowBoard) page(q FlowRequest) {
 	if q.Hours > 0 && q.Hours <= 720 {
 		end = s.Policy.deadline(f.now, q.Hours)
 	}
+	f.PlannedDue = end
 	for _, r := range f.Rows {
 		r.Cycles = slices.DeleteFunc(r.Cycles, func(x *Cycle) bool { return !f.visible(x.Login) })
 		if f.Role != "admin" {
+			if f.Role == "developer" {
+				r.Teams = nil
+			}
 			if r.Tab == "active" && !slices.ContainsFunc(r.Cycles, func(x *Cycle) bool { return x.active() }) {
 				continue
 			}
-			if r.Tab == "done" && !slices.ContainsFunc(r.Cycles, func(x *Cycle) bool { return x.done() }) {
+			if r.Tab == "done" && !slices.ContainsFunc(r.Cycles, func(x *Cycle) bool { return r.current[x.Login] == x }) {
 				continue
 			}
 			if !f.visible(r.Previous) {
@@ -149,7 +155,7 @@ func (f *flowBoard) page(q FlowRequest) {
 		}
 		if q.Reviewer != "" || q.Deadline != "" || q.Status != "" && r.Tab != "queue" {
 			if !slices.ContainsFunc(r.Cycles, func(x *Cycle) bool {
-				if (x.AwaitingDetails && (q.Deadline != "" || q.Status == "late" || q.Status == "soon")) || r.Tab == "active" && !x.active() || r.Tab == "done" && !x.done() || !contains(x.Login, q.Reviewer) || q.Deadline != "" && x.Due.In(s.Policy.location()).Format(time.DateOnly) != q.Deadline {
+				if (x.AwaitingDetails && (q.Deadline != "" || q.Status == "late" || q.Status == "soon")) || r.Tab == "active" && !x.active() || r.Tab == "done" && r.current[x.Login] != x || !reviewerMatches(x.Login, q.Reviewer) || q.Deadline != "" && x.Due.In(s.Policy.location()).Format(time.DateOnly) != q.Deadline {
 					return false
 				}
 				switch q.Status {
@@ -223,7 +229,7 @@ func (f *flowBoard) page(q FlowRequest) {
 		}
 		if q.View == "list" && q.IID == 0 {
 			r.Cycles = slices.DeleteFunc(r.Cycles, func(x *Cycle) bool {
-				return !(r.Tab == "active" && x.active() || r.Tab == "done" && x.done())
+				return !(r.Tab == "active" && x.active() || r.Tab == "done" && r.current[x.Login] == x)
 			})
 		}
 		for _, x := range r.Cycles {
@@ -247,6 +253,13 @@ func (f *flowBoard) page(q FlowRequest) {
 		}
 	}
 }
+func reviewerMatches(login, q string) bool {
+	if strings.HasPrefix(q, "@") {
+		return strings.EqualFold(login, strings.TrimPrefix(q, "@"))
+	}
+	return contains(login, q)
+}
+
 func contains(a, b string) bool { return strings.Contains(strings.ToLower(a), strings.ToLower(b)) }
 
 func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, owner bool, q FlowRequest) (*flowBoard, error) {
@@ -298,7 +311,7 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 			if self == "" || q.Login != self {
 				return nil, domain.ErrNotFound
 			}
-		case "member", "assign", "cancel", "remind":
+		case "member", "assign", "cancel", "remind", "verify":
 			if role != "manager" || q.Action != "member" && q.Login != "" && !f.visible(q.Login) {
 				return nil, domain.ErrNotFound
 			}
@@ -337,7 +350,8 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 			return nil, domain.ErrNotFound
 		}
 		x = s.Cycles[q.Cycle-1]
-		if !x.active() || x.AwaitingDetails || x.IID != q.IID || f.byID[q.IID] == nil || f.byID[q.IID].Confirming || !f.visible(x.Login) {
+		verifyCompleted := q.Action == "verify" && x.done() && !x.UnknownStart && x.Finished.After(x.Due)
+		if !x.active() && !verifyCompleted || x.AwaitingDetails || q.Action != "assign" && q.Login != "" && q.Login != x.Login || x.IID != q.IID || f.byID[q.IID] == nil || f.byID[q.IID].Confirming || !f.visible(x.Login) {
 			return nil, invalid("назначение уже изменилось")
 		}
 	}
@@ -351,8 +365,12 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 			f.Message = "GitHub доступен"
 		}
 		if botReady() {
-			if !telegram(ctx, "getMe", nil, nil) {
+			var me struct{ Username string }
+			if !telegram(ctx, "getMe", nil, &me) {
 				return nil, invalid("бот недоступен")
+			}
+			if !strings.EqualFold(me.Username, strings.TrimPrefix(os.Getenv("TELEGRAM_BOT_USERNAME"), "@")) {
+				return nil, invalid("имя бота не совпадает с владельцем токена")
 			}
 			f.Message += " · Telegram доступен"
 		} else {
@@ -364,6 +382,9 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 		}
 		if e = q.Policy.validate(); e != nil {
 			return nil, e
+		}
+		if q.Policy.Factors == nil {
+			q.Policy.Factors = defaultPolicy().Factors
 		}
 		s.Policy = q.Policy
 		s.log(now, 0, user, fmt.Sprintf("Настройки %+v", s.Policy))
@@ -410,8 +431,8 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 			s.enqueue(x, "manual", now)
 			s.logFor(now, x.IID, user, x.Login, "Запрошено напоминание")
 		case "verify":
-			if x.Due.After(now) {
-				return nil, invalid("срок ещё не истёк")
+			if x.Due.After(now) || x.Verified {
+				return nil, invalid("проверьте срок и статус просрочки")
 			}
 			x.Verified = true
 			s.logFor(now, x.IID, user, x.Login, "Просрочка подтверждена")

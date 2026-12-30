@@ -12,9 +12,9 @@ import (
 
 type indexView struct {
 	Base
-	Projects []domain.Project
-	Running  map[int64]bool
-	Form     app.ProjectInput
+	Projects, Invitations []domain.Project
+	Running               map[int64]bool
+	Form                  app.ProjectInput
 }
 
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
@@ -27,7 +27,12 @@ func (h *Handler) renderIndex(w http.ResponseWriter, r *http.Request, status int
 		h.fail(w, r, err)
 		return
 	}
-	v := indexView{Base: h.base(r, "Проекты"), Projects: ps, Running: map[int64]bool{}, Form: form}
+	invites, err := h.App.Store.ReviewInvitations(r.Context(), httpx.User(r))
+	if err != nil {
+		h.fail(w, r, err)
+		return
+	}
+	v := indexView{Base: h.base(r, "Проекты"), Invitations: invites, Projects: ps, Running: map[int64]bool{}, Form: form}
 	v.Error = errMsg
 	for _, p := range ps {
 		if h.App.IsRunning(p.ID) {

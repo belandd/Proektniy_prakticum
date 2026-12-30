@@ -82,3 +82,84 @@ func TestReviewScheduledOnlyWhenDue(t *testing.T) {
 	}
 	check(true)
 }
+
+func TestReviewRequestChangedAndAnsweredBetweenSyncs(t *testing.T) {
+	start := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	p := &domain.Pull{MergeRequest: domain.MergeRequest{IID: 7, AuthorLogin: "writer", CreatedAt: start.Add(-time.Hour), State: "opened"}, HeadSHA: "abc", EventsOK: true, FilesOK: true, Fetched: start,
+		Events: []domain.ReviewEvent{{Kind: "assign", Target: "dev", ReviewID: 1, At: start}}}
+	s := newFlow()
+	r := &FlowRow{pr: p, IID: 7, assigned: []string{"dev"}}
+	s.reconcile(r, start)
+	p.Events = append(p.Events,
+		domain.ReviewEvent{Kind: "remove", Target: "dev", At: start.Add(time.Minute)},
+		domain.ReviewEvent{Kind: "assign", Target: "dev", ReviewID: 2, At: start.Add(2 * time.Minute)},
+		domain.ReviewEvent{Kind: "changes", Actor: "dev", Submitted: true, ReviewID: 11, At: start.Add(3 * time.Minute), Commit: "abc"})
+	r.assigned = nil
+	p.Fetched = start.Add(4 * time.Minute)
+	for range 3 {
+		s.reconcile(r, p.Fetched)
+	}
+	if r.Tab != "done" || len(r.Cycles) != 2 || r.Cycles[0].Result != "cancelled" || !r.Cycles[0].Finished.Equal(start.Add(time.Minute)) || r.Cycles[1].Finished.Sub(r.Cycles[1].Start) != time.Minute || r.current["dev"] != r.Cycles[1] {
+		t.Fatal("two requests must produce two distinct cycles", r.Cycles)
+	}
+	p.Events = append(p.Events, domain.ReviewEvent{Kind: "approved", Actor: "dev", ReviewID: 12, Submitted: true, At: start.Add(5 * time.Minute), Commit: "abc"})
+	s.reconcile(r, start.Add(6*time.Minute))
+	if len(r.Cycles) != 3 || r.current["dev"] != r.Cycles[2] || !r.Cycles[2].UnknownStart {
+		t.Fatal("latest decision")
+	}
+	p.Events[4].Kind = "dismissed"
+	p.Events = append(p.Events, domain.ReviewEvent{Kind: "dismissed", ReviewID: 12, Actor: "lead", At: start.Add(7 * time.Minute), PreviousResult: "approved"})
+	for range 2 {
+		s.reconcile(r, start.Add(8*time.Minute))
+	}
+	if r.Tab != "queue" || len(r.Cycles) != 3 || r.Cycles[2].RevokedResult != "approved" {
+		t.Fatal("dismissal restored an obsolete decision")
+	}
+	// A first import can also arrive after the dismissal.
+	fresh := newFlow()
+	r = &FlowRow{pr: p, IID: 7}
+	for range 2 {
+		fresh.reconcile(r, start.Add(9*time.Minute))
+	}
+	if r.Tab != "queue" || r.Previous != "dev" || r.Cycles[len(r.Cycles)-1].RevokedResult != "approved" {
+		t.Fatal("historical dismissal")
+	}
+}
+
+func TestTeamRequestHasNoPersonalTimer(t *testing.T) {
+	s := newFlow()
+	now := time.Now().UTC()
+	p := &domain.Pull{MergeRequest: domain.MergeRequest{IID: 2, State: "opened"}, RemoteTeams: []string{"api"}, FilesOK: true, EventsOK: true, Fetched: now}
+	r := &FlowRow{pr: p, IID: 2}
+	s.reconcile(r, now)
+	if r.Tab != "active" || len(s.Cycles) > 0 || len(s.Jobs) > 0 {
+		t.Fatal("invented team assignment")
+	}
+	p.RemoteTeams = nil
+	s.reconcile(r, now)
+	if r.Tab != "queue" {
+		t.Fatal(r.Tab)
+	}
+}
+
+func TestOptionalCommentsAndPreservedDeadline(t *testing.T) {
+	at := time.Date(2026, 10, 1, 10, 0, 0, 0, time.UTC)
+	s := newFlow()
+	s.Policy.Comments = true
+	p := &domain.Pull{MergeRequest: domain.MergeRequest{IID: 42, State: "opened", CreatedAt: at}, FilesOK: true, EventsOK: true, Fetched: at}
+	r := &FlowRow{IID: 42, pr: p, assigned: []string{"dev"}}
+	s.reconcile(r, at)
+	s.Policy.Comments = false
+	s.Policy.Hours = 4
+	s.Policy.Extra = 5
+	x := s.Cycles[0]
+	if err := s.extend(x, "dev", at.Add(time.Hour), x.Due); err != nil || !x.Due.Equal(at.Add(36*time.Hour)) {
+		t.Fatal("new terms applied to old cycle", err)
+	}
+	p.Events = []domain.ReviewEvent{{Kind: "review", ReviewID: 11, Actor: "dev", At: at.Add(2 * time.Hour)}}
+	r.assigned = nil
+	s.reconcile(r, at.Add(3*time.Hour))
+	if r.Tab != "done" || x.Result != "review" {
+		t.Fatal("comment setting on existing assignment")
+	}
+}

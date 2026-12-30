@@ -20,7 +20,7 @@ type reviewIntent struct {
 // вернуть более свежую историю, чем наш последний снимок. В этом случае
 // допускаем только изменения состава, которые уже подтверждены в журнале.
 func (r *FlowRow) matchesSnapshot(pr *domain.Pull) bool {
-	if pr == nil || pr.State != "opened" || pr.AuthorLogin != r.pr.AuthorLogin || pr.HeadSHA != r.pr.HeadSHA || pr.Draft != r.pr.Draft || !pr.EventsOK {
+	if pr == nil || pr.State != "opened" || pr.AuthorLogin != r.pr.AuthorLogin || pr.HeadSHA != r.pr.HeadSHA || pr.Draft != r.pr.Draft || !slices.Equal(pr.RemoteTeams, r.pr.RemoteTeams) || !pr.EventsOK {
 		return false
 	}
 	expected := slices.Clone(r.expectedRemote)
@@ -108,8 +108,11 @@ func (f *flowBoard) assign(ctx context.Context, p domain.Project, gh provider.Gi
 	if old != nil {
 		entry.After = slices.DeleteFunc(entry.After, func(k string) bool { return k == old.Login })
 	}
-	if q.Action == "assign" && gh != nil && !p.HasToken {
+	if gh != nil && !p.HasToken {
 		return nil, invalid("нужен токен GitHub")
+	}
+	if gh != nil && f.meta.Authenticated == p.HasToken && f.meta.RetryAt.After(f.now) {
+		return nil, quotaWait(f.meta.RetryAt)
 	}
 	if q.Action == "assign" {
 		if r.pr.Draft || !r.pr.FilesOK || !r.pr.EventsOK || old != nil && old.Login == q.Login {
@@ -131,9 +134,6 @@ func (f *flowBoard) assign(ctx context.Context, p domain.Project, gh provider.Gi
 		entry.After = append(entry.After, q.Login)
 	}
 	if gh != nil {
-		if !p.HasToken {
-			return nil, invalid("нужен токен GitHub")
-		}
 		if q.Action == "assign" {
 			if err := gh.CheckReviewer(ctx, q.Login, f.meta.Access[q.Login]); err != nil {
 				return nil, invalid("%s", err)

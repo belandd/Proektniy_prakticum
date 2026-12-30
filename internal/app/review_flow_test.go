@@ -13,7 +13,7 @@ import (
 	"teampulse/internal/domain"
 )
 
-func reviewFixture(t *testing.T, n int) (*App, domain.Project) {
+func reviewFixture(t testing.TB, n int) (*App, domain.Project) {
 	t.Helper()
 	a := newApp(t, true)
 	p := domain.Project{Name: "reviews", RepoURL: "local"}

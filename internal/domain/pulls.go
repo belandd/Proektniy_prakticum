@@ -15,7 +15,7 @@ type Pull struct {
 	Updated                   time.Time
 	MissingCommits            bool
 	Draft, FilesOK, EventsOK  bool
-	Remote                    []string
+	Remote, RemoteTeams       []string
 	Events                    []ReviewEvent
 	Changes                   []PullFile
 	CommitsSHA                []string
@@ -34,6 +34,8 @@ type FileHistory struct {
 }
 
 type ReviewEvent struct {
+	Submitted           bool
+	PreviousResult      string
 	Kind, Actor, Target string
 	URL, Commit         string
 	ReviewID            int64

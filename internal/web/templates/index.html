@@ -7,6 +7,17 @@
   <p class="lead">Ваши репозитории, по которым система сама собирает метрики. Другие пользователи их не видят. Синхронизация и еженедельные отчёты идут по расписанию.</p>
 </section>
 
+{{if .Invitations}}
+<section class="scoring-panel" aria-label="Приглашения к ревью">
+  <h2 class="display-m">Мои Code Review</h2>
+  <div class="row-actions">
+    {{range .Invitations}}
+      <a class="btn btn-outline" href="/projects/{{.ID}}/reviews">{{.Name}} <span aria-hidden="true">→</span></a>
+    {{end}}
+  </div>
+</section>
+{{end}}
+
 {{if .Projects}}
 <section class="plist" aria-label="Список проектов">
   <div class="plist-row plist-head" aria-hidden="true">
@@ -31,7 +42,7 @@
   </div>
   {{end}}
 </section>
-{{else}}
+{{else if not .Invitations}}
 <section class="empty">
   <p class="empty-title">Пока нет проектов</p>
   <p class="muted">Добавьте первый репозиторий ниже — система клонирует его, разберёт историю и построит дашборд.</p>
