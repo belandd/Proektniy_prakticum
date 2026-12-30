@@ -215,6 +215,7 @@ func (h *Handler) linkLastActivity(r *http.Request, v *dashboardView) error {
 func (v *dashboardView) populateMetrics() {
 	d := v.Data
 	if v.Tab == "overview" {
+		v.KPIs = metricTiles(d, []string{"commits", "test_ratio"})
 		v.Heatmap = heatmap(d.Snapshot.Heatmap)
 		for _, rec := range d.Recommendations {
 			if rec.Severity == analysis.Critical || rec.Severity == analysis.Warning {
@@ -229,6 +230,8 @@ func (v *dashboardView) populateMetrics() {
 	}
 	if v.AuthorView {
 		v.KPIs = authorKPIs(d)
+	} else if v.Tab == "analytics" {
+		v.KPIs = metricTiles(d, []string{"test_ratio", "rework_rate", "bus_factor"})
 	}
 	for _, row := range metricRows(d.Trends) {
 		if row.Group == metrics.DeliveryGroup {

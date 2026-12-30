@@ -1,4 +1,4 @@
-{{define "pageHead"}}<script defer src="{{asset "tables.js"}}"></script>{{end}}
+{{define "pageHead"}}<link rel="stylesheet" href="{{asset "dashboard.css"}}"><script defer src="{{asset "tables.js"}}"></script>{{end}}
 {{define "content"}}
 {{$p := .Project}}{{$d := .Data}}{{$s := .Data.Snapshot.Summary}}
 {{$action := printf "/projects/%d" $p.ID}}{{if .AuthorView}}{{$action = printf "/projects/%d/authors/%d" $p.ID .AuthorID}}{{end}}{{if .Shared}}{{$action = "/shared/contribution"}}{{end}}
@@ -30,12 +30,12 @@
 </section>
 
 {{else}}
-<div class="heading">
+<div class="heading{{if $analytics}} dashboard-analytics-heading{{end}}">
   <h1>{{if $overview}}Обзор проекта{{else if $analytics}}Аналитика{{else}}Команда{{end}}</h1>
-  <p class="context">{{$p.Name}}　/　{{date $d.Period.From}} — {{lastDay $d.Period.To}}</p>
+  {{if not $analytics}}<p class="context">{{$p.Name}}　/　{{date $d.Period.From}} — {{lastDay $d.Period.To}}</p>
   <div class="quick">
     <a href="{{$action}}?view={{.Tab}}&from={{.Filter.From}}&to={{.Filter.To}}" {{if not .Filter.TeamID}}aria-current="true"{{end}}>Вся команда</a>
-    {{range .Teams}}<a href="{{$action}}?view={{$.Tab}}&from={{$.Filter.From}}&to={{$.Filter.To}}&team={{.ID}}" {{if eq64 .ID $.Filter.TeamID}}aria-current="true"{{end}}>{{.Name}}</a>{{end}}
+    {{range .Teams}}<a href="{{$action}}?view={{$.Tab}}&from={{$.Filter.From}}&to={{$.Filter.To}}&team={{.ID}}" {{if eq64 .ID $.Filter.TeamID}}aria-current="true"{{end}}>{{.Name}}</a>{{end}}{{end}}
   <details class="period">
     <summary class="btn btn-outline" title="Период и команда">{{if .Filter.TeamID}}{{range .Teams}}{{if eq64 .ID $.Filter.TeamID}}{{.Name}}{{end}}{{end}}{{else}}Вся команда{{end}} · {{date $d.Period.From}} — {{lastDay $d.Period.To}}</summary>
 {{end}}
@@ -60,8 +60,8 @@
 
 {{if not .AuthorView}}
   </details>
-  <a href="{{.ReportsURL}}">Отчёты</a>
-  {{if $analytics}}<a href="/projects/{{$p.ID}}/delivery?from={{.Filter.From}}&to={{.Filter.To}}&team={{.Filter.TeamID}}">Журнал поставки</a>{{else if not $overview}}<a href="#scoring-policy">Правила оценки</a>{{end}}</div>
+  {{if not $analytics}}<a href="{{.ReportsURL}}">Отчёты</a>
+  {{if not $overview}}<a href="#scoring-policy">Правила оценки</a>{{end}}</div>{{end}}
   {{if .Running}}<span class="status running">{{template "syncIcon"}}Синхронизация…</span>
   {{else}}
   <form method="post" action="/projects/{{$p.ID}}/sync">
@@ -93,27 +93,23 @@
 </section>
 {{end}}
 {{if and (not .AuthorView) (or $overview $analytics)}}
-<section class="metrics" aria-label="Ключевые показатели">
-  <h2>Результаты команды</h2>
-  {{if $overview}}<div class="metricbox">Коммитов за период<strong>{{$s.Commits}}</strong></div>{{end}}
+<section class="metrics dashboard-metrics {{if $overview}}dashboard-overview-metrics{{else}}dashboard-analytics-metrics{{end}}" aria-label="Ключевые показатели">
   <a class="metricbox" href="{{.DashboardURL}}&view=analytics#quality-score">Индекс качества
     <strong>{{with .Quality}}{{.Points}} <small>из {{.Maximum}}</small>{{else}}—{{end}}</strong>
   </a>
-  {{if $overview}}
-  <div class="metricbox">Разработчиков в команде<strong>{{len $d.Snapshot.Authors}}</strong></div>{{end}}
-  <div class="metricbox">Среднее время до слияния<strong>{{hours $s.MRLeadTimeMeanH}}</strong></div>
-  <div class="metricbox">Выпусков за период<strong>{{sum $d.Snapshot.Delivery.MatureChanges $d.Snapshot.Delivery.PendingChanges}}</strong></div>
-  <div class="metricbox">Открытых PR на конец периода<strong>{{$s.OpenPR}}</strong></div>
+  {{range .KPIs}}
+  <div class="metricbox" title="{{.Description}}">{{.Title}}<strong>{{.Value}} {{.Unit}}</strong></div>
+  {{end}}
+  {{if $overview}}<div class="metricbox">Разработчики<strong>{{len $d.Snapshot.Authors}}</strong></div>{{end}}
 </section>
 {{end}}
 {{if $overview}}
-<h2 class="activity-title">Активность разработки</h2>
-<div class="twopanel">
+<div class="twopanel dashboard-overview-panel">
   <section>
     <div class="subheading"><h2>{{if eq (len .Risks) 3}}Три главных риска{{else}}Риски команды{{end}}</h2><a href="{{.DashboardURL}}&view=analytics">Вся аналитика →</a></div>
     <div class="riskpanel">
       {{range $i, $r := .Risks}}
-      <div class="riskrow"><span aria-hidden="true">+</span><div><b>{{$r.Title}}</b><p>{{$r.Advice}}</p></div></div>
+      <div class="riskrow"><span>{{idx2 $i}}</span><div><b>{{$r.Title}}</b><p>{{$r.Advice}}</p></div></div>
       {{else}}<p class="note">{{if $d.Snapshot.HasActivity}}По доступным показателям предупреждений нет.{{else}}Недостаточно данных для оценки рисков.{{end}}</p>{{end}}
     </div>
   </section>
@@ -122,6 +118,10 @@
     <div class="trendpanel"><div class="chart-box"><canvas data-line id="chart-activity" role="img" aria-label="Коммиты по неделям"></canvas></div></div>
   </section>
 </div>
+<details class="dashboard-secondary">
+  <summary>Дополнительные показатели поставки</summary>
+  {{template "dashboardDeliverySummary" .}}
+</details>
 <section class="row-2 insights">
   <div class="panel">
     <div class="panel-title"><h2>Активность команды</h2><a href="{{.DashboardURL}}&view=team">К команде →</a></div>
@@ -237,6 +237,7 @@
     Изменений с полным окном наблюдения: {{$coverage.MatureChanges}}, из них с регрессией или откатом: {{$coverage.Regressions}}.
     Окно ещё открыто у {{$coverage.PendingChanges}} изменений.
   </p>
+  {{template "dashboardDeliverySummary" $}}
   <details>
     <summary>Принятые задачи по неделям, типам и размерам</summary>
     <p class="note">В обоих периодах используется текущий состав среза ({{len $d.DeliveryRoster}}): {{range $i, $name := $d.DeliveryRoster}}{{if $i}}, {{end}}{{$name}}{{else}}участники не указаны{{end}}.</p>
@@ -500,4 +501,13 @@
       <div class="heat-legend">меньше <span class="h0"></span><span class="h1"></span><span class="h2"></span><span class="h3"></span><span class="h4"></span><span class="h5"></span> больше</div>
       <div class="heat-stats"><span>Вне рабочего времени <b class="mono">{{pct $s.OffHoursShare}}</b></span><span>В выходные <b class="mono">{{pct $s.WeekendShare}}</b></span></div>
     </div>
+{{end}}
+
+
+{{define "dashboardDeliverySummary"}}{{$s := .Data.Snapshot.Summary}}{{$d := .Data.Snapshot.Delivery}}
+<dl class="dashboard-delivery-summary">
+  <div><dt>Среднее время до слияния</dt><dd>{{hours $s.MRLeadTimeMeanH}}</dd></div>
+  <div><dt>Выпусков за период</dt><dd>{{sum $d.MatureChanges $d.PendingChanges}}</dd></div>
+  <div><dt>Открытых PR на конец периода</dt><dd>{{$s.OpenPR}}</dd></div>
+</dl>
 {{end}}

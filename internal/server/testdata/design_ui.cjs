@@ -130,7 +130,14 @@ async function run() {
   const overview = await page("/projects/1");
   assert.deepEqual([...overview.querySelectorAll(".topbar .tabs a:not(.mobile-link)")].map(a => a.textContent),
     ["Обзор", "Аналитика", "Команда", "Граф PR", "Доска", "Отчёты"]);
-  assert.equal(overview.querySelectorAll(".metricbox").length, 6);
+  const metricLabels = doc => [...doc.querySelectorAll(".dashboard-metrics .metricbox")].map(n=>n.firstChild.textContent.trim());
+  assert.deepEqual(metricLabels(overview), ["Индекс качества","Коммиты","Коммиты с тестами","Разработчики"]);
+  const analytics = await page("/projects/1?view=analytics");
+  assert.deepEqual(metricLabels(analytics), ["Индекс качества","Коммиты с тестами","Rework rate","Bus factor"]);
+  for(const doc of [overview,analytics]){
+    assert.deepEqual([...doc.querySelectorAll(".dashboard-delivery-summary dt")].map(n=>n.textContent.trim()),
+      ["Среднее время до слияния","Выпусков за период","Открытых PR на конец периода"]);
+  }
   overview.querySelector(".theme").click();
   assert.equal(overview.documentElement.dataset.theme, "dark");
   overview.querySelector(".menu-toggle").click();

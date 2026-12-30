@@ -120,7 +120,7 @@ async function run() {
     })()`);
     const diffs=(a,b,keys,fields=[0,1,2,3])=>Object.fromEntries(keys.filter(k=>a[k]&&b[k]).map(k=>[k,Math.max(...fields.map(i=>Math.abs(a[k][i]-b[k][i]))) ]).filter(([,v])=>v>0.75));
     const headerMeasurements=[];
-    for(const width of [1440,834,390]) {
+    for(const width of [1440,1200,834,390]) {
       await viewport(width,980);
       await goto("/projects", "!!document.querySelector('.project-grid')");
       requireHeader(await value(visibleLogout),"catalog visible CSRF logout@"+width);
@@ -138,7 +138,27 @@ async function run() {
         }
         await value("document.fonts.ready.then(()=>true)");
         await value("window.scrollTo(0,0)");
+        if(label==="Обзор"||label==="Аналитика"){
+          const cards=await value(`(()=>{const grid=document.querySelector('.dashboard-metrics'),els=[...grid.querySelectorAll('.metricbox')];return {
+            labels:els.map(e=>e.firstChild.textContent.trim()),values:els.map(e=>e.querySelector('strong').textContent.trim()),
+            columns:getComputedStyle(grid).gridTemplateColumns.split(' ').length, radius:els.map(e=>parseFloat(getComputedStyle(e).borderRadius)),
+            colors:els.map(e=>[getComputedStyle(e).backgroundColor,getComputedStyle(e).color]),
+            maxWidth:getComputedStyle(document.querySelector('main.page')).maxWidth,
+            details:[...document.querySelectorAll('.dashboard-delivery-summary dt')].map(e=>e.textContent.trim())
+          }})()`);
+          const expected=label==="Обзор"?["Индекс качества","Коммиты","Коммиты с тестами","Разработчики"]:["Индекс качества","Коммиты с тестами","Rework rate","Bus factor"];
+          assert.deepEqual(cards.labels,expected,"restored KPI order "+label);
+          assert.ok(cards.values.every(v=>v && !/undefined|NaN/.test(v)),"real KPI values");
+          assert.equal(cards.columns,width<=760?2:4,"responsive KPI grid");
+          assert.equal(cards.maxWidth,"1280px");
+          assert.ok(cards.radius.every(r=>r>=16),"rounded KPI cards");
+          assert.equal(cards.colors[0][1],"rgb(255, 255, 255)","first card white text");
+          assert.ok(cards.colors.slice(1).every(c=>c[0]!==cards.colors[0][0]&&c[1]!=="rgb(255, 255, 255)"),"neutral cards dark text");
+          assert.deepEqual(cards.details,["Среднее время до слияния","Выпусков за период","Открытых PR на конец периода"],"extra delivery metric values retained");
+          await screenshot((label==="Обзор"?"dashboard-overview":"dashboard-analytics")+"-"+width);
+        }
         const closed=await headerGeometry();
+        let opened=null, afterScroll=null;
         requireHeader(closed.active.length===1&&closed.active[0]===label,"single active tab@"+width,label);
         requireHeader(closed.boxes.bar&&closed.boxes.brand,"header visible@"+width,label);
         const keys=["bar","inner","brand","theme","toggle","nav","settings","logout",...navLabels.map(x=>"tab:"+x)];
@@ -148,7 +168,7 @@ async function run() {
         if(width<1151){
           await click(".menu-toggle");
           await wait("document.querySelector('.menu-toggle').getAttribute('aria-expanded')==='true' && document.querySelector('.tabs').getBoundingClientRect().height>0","open menu");
-          const open=await headerGeometry();
+          const open=opened=await headerGeometry();
           if(!refOpen)refOpen=open.boxes;
           const openShift=diffs(refOpen,open.boxes,keys);
           const anchorShift=diffs(closed.boxes,open.boxes,["brand","theme","toggle","bar","main"],[0,1,2]);
@@ -168,19 +188,20 @@ async function run() {
         const dark=await headerGeometry();
         requireHeader(!Object.keys(diffs(closed.boxes,dark.boxes,keys)).length,"dark does not move header "+label+"@"+width,diffs(closed.boxes,dark.boxes,keys));
         if(label===navLabels[0])await screenshot("header-dark-"+width);
+        if(label==="Обзор"||label==="Аналитика")await screenshot((label==="Обзор"?"dashboard-overview":"dashboard-analytics")+"-dark-"+width);
         await click(".topbar .theme");
         await wait("document.documentElement.dataset.theme==='light'","light restore");
         if(closed.scrollHeight>closed.windowHeight+100){
           await value("window.scrollTo(0,200)");
           await wait("scrollY>=100", "page scroll "+label);
-          const scrolled=await headerGeometry();
+          const scrolled=afterScroll=await headerGeometry();
           requireHeader(Math.abs(scrolled.boxes.bar[1])<1,"sticky header on scroll "+label+"@"+width,scrolled.position);
           await value("window.scrollTo(0,0)");
         }
         const final=await headerGeometry();
         const shiftMax=final.shift.reduce((max,x)=>Math.max(max,x.delta),0);
         requireHeader(shiftMax<1,"unexpected header layout shift "+label+"@"+width,final.shift);
-        routeData.push({label,closed,final});
+        routeData.push({label,closed,opened,dark,afterScroll,final});
         await noPageOverflow("nav "+label+"@"+width);
       }
       headerMeasurements.push({width,routeData});
@@ -204,7 +225,7 @@ async function run() {
     assert.equal(denied,401,"logout clears access");
     await value("document.querySelector('input[name=login]').value='graph-preview';document.querySelector('input[name=password]').value='preview-1234';document.querySelector('form').requestSubmit()");
     await wait("!!document.querySelector('.project-grid')", "sign-in after logout");
-    console.log("PASS native header: 18 real section navigation states, sticky scroll, stable active/theme geometry, mobile menu overlay, explicit catalog logout+CSRF");
+    console.log("PASS native header: 24 real section navigation states, sticky scroll, stable active/theme geometry, mobile menu overlay, explicit catalog logout+CSRF");
     const graphRoute = "/projects/" + project + "/graph";
     for (const width of [1440,834,390]) {
       await viewport(width,980);
@@ -227,6 +248,7 @@ async function run() {
       const cards=await value("(()=>{const a=[...document.querySelectorAll('.project-card')].map(x=>x.getBoundingClientRect());const b=[...document.querySelectorAll('.project-link')].map(x=>({scroll:x.scrollWidth,width:x.clientWidth}));return {a:a.map(x=>({x:x.x,y:x.y,width:x.width})),b}})()");
       assert.ok(cards.a[1].x>cards.a[0].x && Math.abs(cards.a[1].y-cards.a[0].y)<2 && cards.a.every(c=>c.width>=130) && cards.b.every(c=>c.scroll<=c.width+1),"two-column catalog@"+width+" "+JSON.stringify(cards));
       await noPageOverflow("catalog@"+width);
+      await check(visibleLogout,"narrow catalog visible logout@"+width);
       await screenshot("projects-"+width);
     }
     await viewport(1440,980);
