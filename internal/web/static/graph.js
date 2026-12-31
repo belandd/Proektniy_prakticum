@@ -97,8 +97,15 @@
     fit();
   }).observe(canvas);
 
-  // PR is the centre of this view, not an author. These edge types distinguish
-  // the PR's change list and roles from prior, observed file history.
+  // Сначала раскладываем узлы без отрисовки промежуточных кадров.
+  function startSimulation(layout, ticks, reducedTicks) {
+    simulation = layout.on('tick', draw);
+    simulation.tick(ticks);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) simulation.stop().tick(reducedTicks);
+    fit();
+  }
+
+  // У PR собственная вершина. Роли участников и история изменений — разные связи.
   function buildPull() {
     const center = {pr: graph.pr, center: true, label: 'PR #' + graph.pr.iid, colorToken:'accent', r: 19, fx: 0, fy: 0};
     nodes.push(center);
@@ -127,25 +134,20 @@
     }
     status.textContent = graph.files.length ? '' : 'Список изменённых файлов пока не загружен.';
     const radius = Math.min(300,Math.max(90,23*Math.sqrt(nodes.length)));
-    // Initial positions are deterministic. The force layout remains compact but
-    // allows actual high-degree participants to form natural clusters.
+    // Одинаковая начальная раскладка при повторном выборе PR.
     nodes.slice(1).forEach((n,i) => {
       const a=(i+1)*Math.PI*(3-Math.sqrt(5));
       const d=radius*(.62+ .55*Math.sqrt((i+1)/Math.max(1,nodes.length-1)));
       n.x=d*Math.cos(a); n.y=d*Math.sin(a);
     });
-    const D=GraphForce;
-    simulation=D.forceSimulation(nodes)
-      .force('links',D.forceLink(links)
+    const layout = GraphForce.forceSimulation(nodes)
+      .force('links', GraphForce.forceLink(links)
         .distance(l=>l.kind==='history'?60:l.kind==='change'?radius*.76:radius)
         .strength(l=>l.kind==='history'?.16:l.kind==='recommendation'?.12:.34))
-      .force('repel',D.forceManyBody().strength(nodes.length>45?-90:-125))
-      .force('space',D.forceCollide(n=>n.r+11))
-      .force('ring',D.forceRadial(n=>n.file?radius*.85:radius,.0).strength(n=>n.center?0:.045))
-      .on('tick', draw);
-    simulation.tick(85);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) simulation.stop().tick(140);
-    fit();
+      .force('repel', GraphForce.forceManyBody().strength(nodes.length>45?-90:-125))
+      .force('space', GraphForce.forceCollide(n=>n.r+11))
+      .force('ring', GraphForce.forceRadial(n=>n.file?radius*.85:radius,.0).strength(n=>n.center?0:.045));
+    startSimulation(layout, 85, 140);
   }
 
   function build() {
@@ -158,8 +160,8 @@
       return;
     }
     status.textContent = '';
-    const grouped = !graph.pull && grouping.value !== 'off';
-    const limit = graph.paths || graph.pull ? Infinity : Number(fields.limit.value);
+    const grouped = grouping.value !== 'off';
+    const limit = graph.paths ? Infinity : Number(fields.limit.value);
     const people = new Map();
     const groups = new Map();
     function addAuthor(a) {
@@ -170,9 +172,6 @@
       nodes.push(node);
     }
     addAuthor(center);
-    if (graph.pull) for (const a of authors.values()) {
-      if (a !== center && a.featured) addAuthor(a);
-    }
     for (const file of graph.files) {
       const label = grouped ? folderName(file.path) : null;
       let folder = groups.get(label);
@@ -184,19 +183,19 @@
         folders.push(folder);
         nodes.push(folder);
       }
-      const node = {file, folder, label: basename(file), colorToken: graph.pull ? 'accent' : 'file', r: Math.min(11, 6 + 1.4 * Math.log1p(file.commits))};
+      const node = {file, folder, label: basename(file), colorToken: 'file', r: Math.min(11, 6 + 1.4 * Math.log1p(file.commits))};
       nodes.push(node);
       if (folder) folder.files.push(node);
-      if (graph.paths || graph.pull) {
+      if (graph.paths) {
         links.push({source: folder || nodes[0], target: node, weight: 1});
-        if (!graph.pull) continue;
+        continue;
       }
       for (const e of file.edges) {
         const a = authors.get(e.author);
         if (!a) continue;
         if (!people.has(a.id) && a.visible && nodes.length < limit) addAuthor(a);
         const source = people.get(e.author);
-        if (!source || (source.center && graph.pull)) continue;
+        if (!source) continue;
         links.push({source: source.center && folder ? folder : source, target: node, weight: e.commits});
       }
     }
@@ -206,7 +205,7 @@
     const radius = Math.max(105, 34 * Math.sqrt(nodes.length));
     const d3 = GraphForce;
     const outer = grouped ? layoutBranches() : radius * 1.65;
-    simulation = d3.forceSimulation(nodes)
+    const layout = d3.forceSimulation(nodes)
       .force('links', d3.forceLink(links).distance(link => {
         if (!grouped) return radius;
         if (link.target.files) return Math.hypot(link.target.homeX, link.target.homeY);
@@ -216,11 +215,8 @@
       .force('repel', d3.forceManyBody().strength(grouped ? -30 : -180))
       .force('space', d3.forceCollide(n => n.r + 13))
       .force('ring', d3.forceRadial(n => n.file ? radius : outer).strength(n => grouped && !n.author ? 0 : .2))
-      .force('folders', grouped ? attractBranches : null)
-      .on('tick', draw);
-    simulation.tick(65);
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) simulation.stop().tick(160);
-    fit();
+      .force('folders', grouped ? attractBranches : null);
+    startSimulation(layout, 65, 160);
   }
 
   function add(tag, text, action) {
@@ -314,102 +310,116 @@
     panel.replaceChildren();
     panel.scrollTop = 0;
     if (node) add('button', '← К обзору', () => choose(null));
-    if (graph.pull) {
-      if (node?.file) {
-        const f=node.file;
-        const title=add('h2',f.path); title.classList.add('review-detail-context');
-        if (Number.isFinite(f.additions) && Number.isFinite(f.deletions) && f.additions>=0 && f.deletions>=0) {
-          add('p','Изменения PR: +' + f.additions + ' / −' + f.deletions + ' строк');
-        }
-        if (f.excluded) add('p','Файл исключён из расчёта соответствия ревьюеров.');
-        if (f.previousPath) add('p','Предыдущий путь: ' + f.previousPath);
-        add('h3','История файла до открытия PR');
-        for (const e of f.edges) if (authors.has(e.author)) person(authors.get(e.author),e.commits+' комм.');
-        if (!f.edges.length) add('p','Нет зарегистрированной истории файла до открытия PR.');
-      } else if (node?.author) {
-        const h=add('h2',name(node.author)); h.classList.add('review-detail-context');
-        add('p',node.author.detail || 'Разработчик');
-        const related=nodes.filter(n=>n.file && n.file.edges.some(e=>e.author===node.author.id));
-        if(related.length){
-          add('h3','Известные изменения файлов до открытия PR');
-          for(const n of related) add('button',n.file.path,()=>choose(n));
-        } else add('p','Прямые изменения файлов в доступной предыстории не зафиксированы.');
+    if (graph.pull) return showPullDetails(node);
+    if (node?.file) return showFileDetails(node.file);
+    if (node?.author) showAuthorDetails(node.author);
+    else if (graph.paths) showRepository();
+    else if (authors.has(graph.focus)) showHistory();
+    else return;
+    showFileList(node?.author);
+  }
+
+  function showPullDetails(node) {
+    if (node?.file) {
+      const f=node.file;
+      const title=add('h2',f.path); title.classList.add('review-detail-context');
+      if (Number.isFinite(f.additions) && Number.isFinite(f.deletions) && f.additions>=0 && f.deletions>=0) {
+        add('p','Изменения PR: +' + f.additions + ' / −' + f.deletions + ' строк');
       }
-      return graph.summary(panel,
-        path => {const file=nodes.find(n=>n.file?.path===path);if(file) choose(file);},
-        key => {const person=nodes.find(n=>n.author?.id===key);if(person) choose(person);},
-        node);
-    } else if (node?.file) {
-      const f = node.file;
-      add('h2', basename(f));
-      add('p', f.path);
-      if (graph.paths) return showPreview(f);
-      add('h3', 'Последнее изменение за период');
-      person(authors.get(f.last_author), f.last_sha.slice(0, 8));
-      add('p', new Date(f.last).toLocaleString('ru-RU', {timeZone:'UTC'}) + ' UTC');
-      showPreview(f);
-      const plus = f.edges.reduce((sum, e) => sum + e.added, 0);
-      const minus = f.edges.reduce((sum, e) => sum + e.deleted, 0);
-      if (!f.edges.some(e => e.partial)) add('p', 'Всего строк +' + plus + ' / −' + minus);
-      add('h3', 'Коммиты по авторам · ' + f.commits);
-      for (const e of f.edges) {
-        person(authors.get(e.author), e.commits);
-        add('p', e.partial && !e.added && !e.deleted ? 'Нет статистики строк' :
-          '+' + e.added + ' / −' + e.deleted + ' строк' + (e.partial ? ' (частичные данные)' : ''));
-      }
+      if (f.excluded) add('p','Файл исключён из расчёта соответствия ревьюеров.');
+      if (f.previousPath) add('p','Предыдущий путь: ' + f.previousPath);
+      add('h3','История файла до открытия PR');
+      for (const e of f.edges) if (authors.has(e.author)) person(authors.get(e.author),e.commits+' комм.');
+      if (!f.edges.length) add('p','Нет зарегистрированной истории файла до открытия PR.');
     } else if (node?.author) {
-      const a = node.author;
-      add('h2', name(a));
-      if (a.email) add('p', a.email);
-      add('p', 'Файлов ' + a.files + ' · Общих ' + (a.id === graph.focus ? graph.shared : a.shared));
-      add('p', 'Коммитов за период ' + a.commits);
-      if (a.id !== graph.focus) {
-        add('button', 'В центр графа', () => {
-          fields.author.value = a.id;
-          fields.q.value = '';
-          fields.mode.value = 'all';
-          load();
-        }).className = 'btn btn-accent';
-      }
-    } else if (graph.paths) {
-      add('h2', root.dataset.name);
-      if (root.dataset.prFallback) add('p', root.dataset.prFallback).classList.add('review-data-warning');
-      add('p', 'Коммит ' + graph.sha.slice(0, 8) + ' · ' + filesCount(graph.matches));
-      const step = Number(fields.limit.value);
-      if (offset) add('button', '← Предыдущая страница', () => load(offset - step));
-      if (offset + step < graph.matches) add('button', 'Следующая страница →', () => load(offset + step));
-    } else {
-      const a = authors.get(graph.focus);
-      if (!a) return;
-      add('h2', name(a));
-      add('p', 'Файлов ' + a.files + ' · Общих ' + graph.shared + ' · Коммитов ' + a.commits);
-      const displayed = nodes.filter(n => n.file);
-      const shownAuthors = new Set(nodes.filter(n => n.author).map(n => n.author.id));
-      if (graph.matches > displayed.length || displayed.some(n => n.file.edges.some(e => !shownAuthors.has(e.author)))) {
-        add('p', 'Показано узлов ' + nodes.length + '. Часть связей скрыта лимитом. В карточках учтены все авторы.');
-      }
-      add('h3', 'Общие файлы с коллегами');
-      if (!graph.shared) add('p', 'Общих файлов нет');
-      for (const peer of graph.authors) {
-        if (peer.shared) person(peer, filesCount(peer.shared));
-      }
+      const h=add('h2',name(node.author)); h.classList.add('review-detail-context');
+      add('p',node.author.detail || 'Разработчик');
+      const related=nodes.filter(n=>n.file && n.file.edges.some(e=>e.author===node.author.id));
+      if(related.length){
+        add('h3','Известные изменения файлов до открытия PR');
+        for(const n of related) add('button',n.file.path,()=>choose(n));
+      } else add('p','Прямые изменения файлов в доступной предыстории не зафиксированы.');
     }
-    if (!node?.file) {
-      const files = nodes.filter(n => n.file && (!node || n.file.edges.some(e => e.author === node.author.id)));
-      add('h3', 'Файлы на графе · ' + (offset && files.length ? (offset + 1) + '–' : '') + (offset + files.length) + (node ? '' : ' из ' + graph.matches));
-      if (!folders.length) {
-        for (const n of files) add('button', n.file.path, () => choose(n));
-      } else {
-        const shown = new Set(files);
-        for (const folder of folders) {
-          const members = folder.files.filter(n => shown.has(n));
-          if (!members.length) continue;
-          add('button', folder.label + ' · ' + members.length, () => openFolder(folder)).classList.add('graph-folder');
-          for (const n of members) {
-            const path = n.file.path;
-            const label = path.includes('/') ? path.slice(folder.label.length) : path;
-            add('button', label, () => choose(n)).classList.add('graph-child');
-          }
+    return graph.summary(panel,
+      path => {const file=nodes.find(n=>n.file?.path===path);if(file) choose(file);},
+      key => {const person=nodes.find(n=>n.author?.id===key);if(person) choose(person);},
+      node);
+  }
+
+  function showFileDetails(f) {
+    add('h2', basename(f));
+    add('p', f.path);
+    if (graph.paths) return showPreview(f);
+    add('h3', 'Последнее изменение за период');
+    person(authors.get(f.last_author), f.last_sha.slice(0, 8));
+    add('p', new Date(f.last).toLocaleString('ru-RU', {timeZone:'UTC'}) + ' UTC');
+    showPreview(f);
+    const plus = f.edges.reduce((sum, e) => sum + e.added, 0);
+    const minus = f.edges.reduce((sum, e) => sum + e.deleted, 0);
+    if (!f.edges.some(e => e.partial)) add('p', 'Всего строк +' + plus + ' / −' + minus);
+    add('h3', 'Коммиты по авторам · ' + f.commits);
+    for (const e of f.edges) {
+      person(authors.get(e.author), e.commits);
+      add('p', e.partial && !e.added && !e.deleted ? 'Нет статистики строк' :
+        '+' + e.added + ' / −' + e.deleted + ' строк' + (e.partial ? ' (частичные данные)' : ''));
+    }
+  }
+
+  function showAuthorDetails(a) {
+    add('h2', name(a));
+    if (a.email) add('p', a.email);
+    add('p', 'Файлов ' + a.files + ' · Общих ' + (a.id === graph.focus ? graph.shared : a.shared));
+    add('p', 'Коммитов за период ' + a.commits);
+    if (a.id !== graph.focus) {
+      add('button', 'В центр графа', () => {
+        fields.author.value = a.id;
+        fields.q.value = '';
+        fields.mode.value = 'all';
+        load();
+      }).className = 'btn btn-accent';
+    }
+  }
+
+  function showRepository() {
+    add('h2', root.dataset.name);
+    if (root.dataset.prFallback) add('p', root.dataset.prFallback).classList.add('review-data-warning');
+    add('p', 'Коммит ' + graph.sha.slice(0, 8) + ' · ' + filesCount(graph.matches));
+    const step = Number(fields.limit.value);
+    if (offset) add('button', '← Предыдущая страница', () => load(offset - step));
+    if (offset + step < graph.matches) add('button', 'Следующая страница →', () => load(offset + step));
+  }
+
+  function showHistory() {
+    const a = authors.get(graph.focus);
+    add('h2', name(a));
+    add('p', 'Файлов ' + a.files + ' · Общих ' + graph.shared + ' · Коммитов ' + a.commits);
+    const displayed = nodes.filter(n => n.file);
+    const shownAuthors = new Set(nodes.filter(n => n.author).map(n => n.author.id));
+    if (graph.matches > displayed.length || displayed.some(n => n.file.edges.some(e => !shownAuthors.has(e.author)))) {
+      add('p', 'Показано узлов ' + nodes.length + '. Часть связей скрыта лимитом. В карточках учтены все авторы.');
+    }
+    add('h3', 'Общие файлы с коллегами');
+    if (!graph.shared) add('p', 'Общих файлов нет');
+    for (const peer of graph.authors) {
+      if (peer.shared) person(peer, filesCount(peer.shared));
+    }
+  }
+
+  function showFileList(author) {
+    const files = nodes.filter(n => n.file && (!author || n.file.edges.some(e => e.author === author.id)));
+    add('h3', 'Файлы на графе · ' + (offset && files.length ? (offset + 1) + '–' : '') + (offset + files.length) + (author ? '' : ' из ' + graph.matches));
+    if (!folders.length) {
+      for (const n of files) add('button', n.file.path, () => choose(n));
+    } else {
+      const shown = new Set(files);
+      for (const folder of folders) {
+        const members = folder.files.filter(n => shown.has(n));
+        if (!members.length) continue;
+        add('button', folder.label + ' · ' + members.length, () => openFolder(folder)).classList.add('graph-folder');
+        for (const n of members) {
+          const path = n.file.path;
+          const label = path.includes('/') ? path.slice(folder.label.length) : path;
+          add('button', label, () => choose(n)).classList.add('graph-child');
         }
       }
     }
@@ -506,6 +516,14 @@
     choose(null);
   };
 
+  function resetGraph() {
+    clearTimeout(debounce);
+    controller?.abort();
+    clearLayout();
+    panel.replaceChildren();
+    status.textContent = '';
+  }
+
   async function load(start = 0) {
     offset = typeof start === 'number' ? start : 0;
     const tree = fields.view.value === 'tree';
@@ -514,13 +532,10 @@
     root.querySelector('#graph-limit').textContent = tree ? 'Файлов на странице' : 'Лимит узлов';
     fields.q.placeholder = tree ? 'Поиск по пути' : 'Поиск по пути или автору';
     fields.q.setAttribute('aria-label', fields.q.placeholder);
-    clearTimeout(debounce);
-    controller?.abort();
+    resetGraph();
     const request = new AbortController();
     controller = request;
-    clearLayout();
     draw();
-    panel.replaceChildren();
     status.textContent = tree ? 'Загружаем структуру…' : 'Загружаем историю…';
     try {
       const params = tree ? new URLSearchParams({q: fields.q.value, limit: fields.limit.value, offset}) :
@@ -554,16 +569,12 @@
   };
   fields.q.oninput = () => { clearTimeout(debounce); debounce = setTimeout(load, 300); };
   root.addEventListener('pullgraph', ({detail}) => {
-    clearTimeout(debounce);
-    controller?.abort();
-    clearLayout();
     root.classList.toggle('analyzing', !!detail);
     root.classList.toggle('pr-view', !!detail);
-    root.classList.toggle('tree-view', !detail && fields.view.value==='tree');
     fields.q.value = '';
-    panel.replaceChildren();
-    status.textContent = '';
     if (!detail) return load();
+    root.classList.remove('tree-view');
+    resetGraph();
     graph = detail;
     authors = detail.authors;
     offset = 0;

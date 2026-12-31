@@ -1,17 +1,19 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"teampulse/internal/app"
 	"teampulse/internal/domain"
+	"teampulse/internal/gitparse"
 	"teampulse/internal/httpx"
 	"teampulse/internal/metrics"
 )
@@ -39,73 +41,89 @@ const catalogWeeks = 14
 
 // Высота столбиков нормируется по самому активному периоду проекта.
 func commitBars(start time.Time, counts []int) []commitBar {
+	const width, height = 330, 180 // viewBox в index.html
 	if len(counts) == 0 {
 		return nil
 	}
 	peak := max(1, slices.Max(counts))
 	bars := make([]commitBar, len(counts))
 	for i, count := range counts {
-		height := 180 * count / peak
+		size := height * count / peak
 		if count > 0 {
-			height = max(4, height)
+			size = max(4, size)
 		}
+		top := height - size
 		bars[i] = commitBar{
-			Date: start.AddDate(0, 0, 7*i), Count: count,
-			X: i * 330 / catalogWeeks, Top: 180 - height, Left: 180 - height + min(10, height/2),
+			Date:  start.AddDate(0, 0, 7*i),
+			Count: count,
+			X:     i * width / len(counts),
+			Top:   top,
+			Left:  top + min(10, size/2),
 		}
 	}
 	return bars
 }
 
 func repositoryLabel(p domain.Project) (string, string) {
-	platform, repo := "Git", p.RepoURL
-	if u, err := url.Parse(p.RepoURL); err == nil {
-		if u.Hostname() != "" {
-			repo = strings.Trim(u.Path, "/")
-			if strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") == "github.com" {
-				platform = "GitHub"
-			}
-		} else {
-			repo = path.Base(u.Path)
+	repo := p.RepoURL
+	var host string
+	if gitparse.IsLocalPath(repo) {
+		repo = filepath.Base(strings.TrimPrefix(repo, "file://"))
+	} else if u, err := url.Parse(repo); err == nil {
+		host = strings.ToLower(u.Hostname())
+		repo = strings.Trim(u.Path, "/")
+		if repo == "" {
+			repo = host
 		}
 	}
-	if p.Provider == domain.ProviderT1Code {
-		platform = "Т1 Код"
+	repo = strings.TrimSuffix(repo, ".git")
+	switch {
+	case p.Provider == domain.ProviderT1Code:
+		return "Т1 Код", repo
+	case host == "github.com" || host == "www.github.com":
+		return "GitHub", repo
+	default:
+		return "Git", repo
 	}
-	return platform, strings.TrimSuffix(repo, ".git")
 }
 
 func (h *Handler) index(w http.ResponseWriter, r *http.Request) {
-	user := httpx.User(r)
-	ps, err := h.App.Store.ListUserProjects(r.Context(), user.ID)
-	if err != nil {
+	v := indexView{Base: h.base(r, "Проекты")}
+	if err := h.loadCatalog(r.Context(), &v); err != nil {
 		h.fail(w, r, err)
 		return
 	}
-	invites, err := h.App.Store.ReviewInvitations(r.Context(), user)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	v := indexView{Base: h.base(r, "Проекты"), Invitations: invites}
 	section := r.URL.Query().Get("section")
 	if link, ok := projectSections[section]; ok {
 		v.Tab, v.SectionName, v.Destination = section, link.name, link.suffix
 	}
-	start := metrics.WeekStart(time.Now()).AddDate(0, 0, -7*(catalogWeeks-1))
-	activity, err := h.App.Store.UserCommitWeeks(r.Context(), user.ID, start, catalogWeeks)
-	if err != nil {
-		h.fail(w, r, err)
-		return
-	}
-	for _, p := range ps {
-		platform, repository := repositoryLabel(p)
-		running := h.App.IsRunning(p.ID)
-		v.Refresh = v.Refresh || running
-		v.Projects = append(v.Projects, projectCard{Project: p, Platform: platform, Repository: repository,
-			Running: running, Weeks: commitBars(start, activity[p.ID])})
-	}
 	h.render(w, r, http.StatusOK, "index.html", v)
+}
+
+func (h *Handler) loadCatalog(ctx context.Context, v *indexView) error {
+	projects, err := h.App.Store.ListUserProjects(ctx, v.User.ID)
+	if err != nil {
+		return err
+	}
+	v.Invitations, err = h.App.Store.ReviewInvitations(ctx, v.User)
+	if err != nil || len(projects) == 0 {
+		return err
+	}
+	start := metrics.WeekStart(time.Now()).AddDate(0, 0, -7*(catalogWeeks-1))
+	activity, err := h.App.Store.UserCommitWeeks(ctx, v.User.ID, start, catalogWeeks)
+	if err != nil {
+		return err
+	}
+	v.Projects = make([]projectCard, len(projects))
+	for i, p := range projects {
+		card := &v.Projects[i]
+		card.Project = p
+		card.Platform, card.Repository = repositoryLabel(p)
+		card.Running = h.App.IsRunning(p.ID)
+		card.Weeks = commitBars(start, activity[p.ID])
+		v.Refresh = v.Refresh || card.Running
+	}
+	return nil
 }
 
 var projectSections = map[string]struct{ name, suffix string }{

@@ -10,7 +10,7 @@
   <div class="hero-title">
     <div class="crumbs">
       {{if .Shared}}<span>{{$p.Name}}</span><i>/</i><span>Мой вклад · только просмотр</span>
-      {{else}}<a href="/projects/{{$p.ID}}?view=team&from={{.Filter.From}}&to={{.Filter.To}}">← {{$p.Name}}</a><i>/</i><span>Мой вклад</span>
+      {{else}}<a href="{{.Links.Team}}">← {{$p.Name}}</a><i>/</i><span>Мой вклад</span>
       {{end}}
     </div>
     <h1 class="display-xl">{{$d.Scope}}</h1>
@@ -60,7 +60,7 @@
 
 {{if not .AuthorView}}
   </details>
-  {{if not $analytics}}<a href="{{.ReportsURL}}">Отчёты</a>
+  {{if not $analytics}}<a href="{{.Links.Reports}}">Отчёты</a>
   {{if not $overview}}<a href="#scoring-policy">Правила оценки</a>{{end}}</div>{{end}}
   {{if .Running}}<span class="status running">{{template "syncIcon"}}Синхронизация…</span>
   {{else}}
@@ -94,7 +94,7 @@
 {{end}}
 {{if and (not .AuthorView) (or $overview $analytics)}}
 <section class="metrics dashboard-metrics {{if $overview}}dashboard-overview-metrics{{else}}dashboard-analytics-metrics{{end}}" aria-label="Ключевые показатели">
-  <a class="metricbox" href="{{.DashboardURL}}&view=analytics#quality-score">Индекс качества
+  <a class="metricbox" href="{{.Links.Analytics}}#quality-score">Индекс качества
     <strong>{{with .Quality}}{{.Points}} <small>из {{.Maximum}}</small>{{else}}—{{end}}</strong>
   </a>
   {{range .KPIs}}
@@ -106,7 +106,7 @@
 {{if $overview}}
 <div class="twopanel dashboard-overview-panel">
   <section>
-    <div class="subheading"><h2>{{if eq (len .Risks) 3}}Три главных риска{{else}}Риски команды{{end}}</h2><a href="{{.DashboardURL}}&view=analytics">Вся аналитика →</a></div>
+    <div class="subheading"><h2>{{if eq (len .Risks) 3}}Три главных риска{{else}}Риски команды{{end}}</h2><a href="{{.Links.Analytics}}">Вся аналитика →</a></div>
     <div class="riskpanel">
       {{range $i, $r := .Risks}}
       <div class="riskrow"><span>{{idx2 $i}}</span><div><b>{{$r.Title}}</b><p>{{$r.Advice}}</p></div></div>
@@ -124,11 +124,11 @@
 </details>
 <section class="row-2 insights">
   <div class="panel">
-    <div class="panel-title"><h2>Активность команды</h2><a href="{{.DashboardURL}}&view=team">К команде →</a></div>
+    <div class="panel-title"><h2>Активность команды</h2><a href="{{.Links.Team}}">К команде →</a></div>
     {{template "heatmap" .}}
   </div>
   <div class="panel">
-    <div class="panel-title"><h2>Индекс качества</h2><a href="{{.DashboardURL}}&view=analytics#quality-score">Подробнее →</a></div>
+    <div class="panel-title"><h2>Индекс качества</h2><a href="{{.Links.Analytics}}#quality-score">Подробнее →</a></div>
     {{with .Quality}}
     <div class="score-line"><div class="score-ring" data-score="{{.Points}}"><strong>{{.Points}}</strong>из {{.Maximum}}</div>
     {{if .Comparable $d.PreviousQuality}}{{with $d.PreviousQuality}}<div><strong>{{signed (difference $.Quality.Points .Points)}}</strong> к прошлому периоду<br>Было {{.Points}} из {{.Maximum}}</div>{{end}}{{else}}<span>Нет сопоставимой оценки<br>за прошлый период</span>{{end}}</div>
@@ -138,10 +138,10 @@
 </section>
 <section class="directions"><div>
   <h2>Разделы проекта</h2><p>Перейдите к участникам, задачам или метрикам разработки.</p>
-  <nav><a href="/">Проекты</a><a href="{{.DashboardURL}}&view=analytics">Аналитика</a>
-  <a href="{{.DashboardURL}}&view=team">Команда</a><a href="{{.GraphURL}}">Граф PR</a>
-  <a href="{{.BoardURL}}">Доска задач</a><a href="{{.ReportsURL}}">Отчёты</a>
-  <a href="/projects/{{$p.ID}}/delivery?from={{$.Filter.From}}&to={{$.Filter.To}}&team={{$.Filter.TeamID}}">Журнал поставки</a><a href="{{.DashboardURL}}&view=analytics#agents">Разработка с ИИ</a></nav>
+  <nav><a href="/">Проекты</a><a href="{{.Links.Analytics}}">Аналитика</a>
+  <a href="{{.Links.Team}}">Команда</a><a href="{{.Links.Graph}}">Граф PR</a>
+  <a href="{{.Links.Board}}">Доска задач</a><a href="{{.Links.Reports}}">Отчёты</a>
+  <a href="{{$.Links.Delivery}}">Журнал поставки</a><a href="{{.Links.Analytics}}#agents">Разработка с ИИ</a></nav>
 </div></section>
 {{end}}
 {{if $analytics}}
@@ -175,7 +175,7 @@
 {{with $d.QualityProfile}}
 <section class="block" id="quality">
   <div class="block-head"><h2 class="display-s">Качество разработки</h2>
-    <a class="btn btn-outline" href="/projects/{{$p.ID}}/delivery?from={{$.Filter.From}}&to={{$.Filter.To}}&team={{$.Filter.TeamID}}">Журнал поставки</a>
+    <a class="btn btn-outline" href="{{$.Links.Delivery}}">Журнал поставки</a>
   </div>
   {{if eq $p.SyncStatus "partial"}}<p class="note">Синхронизация неполная. Проверьте полноту истории перед сравнением.</p>{{end}}
   <div class="table-wrap">
@@ -217,7 +217,7 @@
 <section class="block" id="delivery">
   <div class="block-head">
     <h2 class="display-s">Метрики поставки</h2>
-    <a class="btn btn-outline" href="/projects/{{$p.ID}}/delivery?from={{$.Filter.From}}&to={{$.Filter.To}}&team={{$.Filter.TeamID}}">Журнал поставки</a>
+    <a class="btn btn-outline" href="{{$.Links.Delivery}}">Журнал поставки</a>
   </div>
   <details {{if or $coverage.AcceptedCount $coverage.ReviewsReady $coverage.MatureChanges $coverage.PendingChanges}}open{{end}}>
     <summary>Показатели поставки за период</summary>

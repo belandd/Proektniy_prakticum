@@ -56,9 +56,8 @@ func (h *Handler) loadBoard(w http.ResponseWriter, r *http.Request) (boardView, 
 	}
 	base := h.base(r, "Доска — "+p.Name)
 	base.Project, base.Tab = p, "board"
-	base.DashboardURL = fmt.Sprintf("/projects/%d?%s", p.ID, filter.Query())
-	base.BoardURL = fmt.Sprintf("/projects/%d/board?%s", p.ID, filter.Query())
-	base.ReportsURL = fmt.Sprintf("/projects/%d/reports?%s", p.ID, filter.Query())
+	base.Links = filter.projectLinks(p.ID)
+
 	v := boardView{Base: base, Board: b, AuthorNames: map[int64]string{}, Awards: map[int64]*domain.BoardAward{}, MaxPoints: maxBoardCardPoints}
 	for _, a := range authors {
 		v.AuthorNames[a.ID] = a.Name
@@ -170,7 +169,7 @@ func (h *Handler) updateBoard(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, err)
 		return
 	}
-	http.Redirect(w, r, v.BoardURL+"&msg="+message+anchor, http.StatusSeeOther)
+	http.Redirect(w, r, v.Links.Board+"&msg="+message+anchor, http.StatusSeeOther)
 }
 
 func applyBoardChange(b *domain.Board, form url.Values) (string, error) {

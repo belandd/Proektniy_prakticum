@@ -48,52 +48,54 @@
   }
   const picker = $('picker'), filters = document.getElementById('graphFilters');
   const toggle = document.getElementById('graph-options');
-  const legend=graph.querySelector('.graph-key');
-  const legendItem=(cls,label)=>{
-    const n=legend.querySelector('.'+cls)||el(legend,'span',label,cls);
-    n.classList.add(cls); n.hidden=true;return n;
+  const views = new Map([
+    [graphTab, {title: 'Граф PR', description: root.querySelector('.review-heading p').textContent}],
+    [historyTab, {title: 'История файлов', description: 'Как менялись файлы проекта и кто над ними работал.'}],
+    [pullTab, {title: 'Pull Requests', description: 'Найдите запросы, которые дольше всего ждут ревью.'}],
+  ]);
+  const graphModes = {
+    tree: {title: 'Структура репозитория', center: 'Проект', file: 'Файл', edge: 'Структура'},
+    history: {title: 'История изменений', center: 'Разработчик', file: 'Файл', edge: 'Изменение файла'},
+    pull: {title: 'Связи выбранного PR', center: 'Pull Request', file: 'Изменённый файл', edge: 'Связь / история файла'},
   };
-  const personKey=legendItem('graph-person-key','Разработчик');
-  const recommendedKey=legendItem('graph-recommended-key','Рекомендация');
-  const selectFirst = rows => rows.filter(r=>r.Active).sort((a,b)=>
-    Number(b.Pending)-Number(a.Pending) ||
-    (Date.parse(a.Start||a.created_at)||0)-(Date.parse(b.Start||b.created_at)||0) ||
-    Number(a.iid)-Number(b.iid))[0];
-  let current = graphTab, initial = true;
+  let current;
   function expand(open) {
     filters.hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
   }
   toggle.onclick = () => expand(filters.hidden);
+  function showGraph(history, detail) {
+    const mode = history ? graphModes.history : detail ? graphModes.pull : graphModes.tree;
+    graph.querySelector('.graph-toolbar h2').textContent = mode.title;
+    graph.querySelector('.graph-center').textContent = mode.center;
+    graph.querySelector('.graph-file-key').textContent = mode.file;
+    graph.querySelector('.graph-edge-key').textContent = mode.edge;
+    graph.querySelector('.graph-person-key').hidden = !detail;
+    graph.querySelector('.graph-recommended-key').hidden = !detail;
+    graph.querySelector('.graph-folder-key').hidden = !!detail;
+    picker.hidden = history;
+    toggle.hidden = !!detail;
+    if (history || detail) delete graph.dataset.prFallback;
+    expand(history);
+    filters.elements.view.value = history ? 'history' : 'tree';
+    graph.dispatchEvent(new CustomEvent('pullgraph', {detail}));
+  }
+
   function show(tab, detail) {
-    initial = false;
-    current = tab;
-    const pulls = tab === pullTab, history = tab === historyTab;
     if (dialog.open) dialog.close();
-    if (!$('board').hidden) position = scrollY;
+    if (current === pullTab) position = scrollY;
+    current = tab;
+    const pulls = tab === pullTab;
     $('board').hidden = !pulls;
     graph.hidden = pulls;
-    for (const button of [graphTab, historyTab, pullTab]) button.setAttribute('aria-pressed', String(button === tab));
-    const title = pulls ? 'Pull Requests' : history ? 'История файлов' : 'Граф PR';
+    for (const button of views.keys()) button.setAttribute('aria-pressed', String(button === tab));
+    const { title, description } = views.get(tab);
     root.querySelector('h1').textContent = title;
-    const crumb=document.getElementById('graph-crumb');if(crumb)crumb.textContent=title;
-    root.querySelector('.review-heading p').textContent = pulls ? 'Найдите запросы, которые дольше всего ждут ревью.' :
-      history ? 'Как менялись файлы проекта и кто над ними работал.' : 'Посмотрите, кто менял файлы запроса, и выберите ревьюера.';
+    const crumb = document.getElementById('graph-crumb');
+    if (crumb) crumb.textContent = title;
+    root.querySelector('.review-heading p').textContent = description;
     $('switch').textContent = tab === graphTab ? 'Очередь PR' : 'Граф PR';
-    if (!pulls) {
-      graph.querySelector('.graph-toolbar h2').textContent = history ? 'История изменений' : detail ? 'Связи выбранного PR' : 'Структура репозитория';
-      graph.querySelector('.graph-center').textContent = history ? 'Разработчик' : detail ? 'Pull Request' : 'Проект';
-      graph.querySelector('.graph-file-key').textContent = detail ? 'Изменённый файл' : 'Файл';
-      graph.querySelector('.graph-edge-key').textContent = !history && !detail ? 'Структура' : detail ? 'Связь / история файла' : 'Изменение файла';
-      personKey.hidden=!detail;recommendedKey.hidden=!detail;
-      graph.querySelector('.graph-folder-key').hidden=!!detail;
-      picker.hidden = history;
-      toggle.hidden = !!detail;
-      if(history || detail) delete graph.dataset.prFallback;
-      expand(history);
-      filters.elements.view.value = history ? 'history' : 'tree';
-      graph.dispatchEvent(new CustomEvent('pullgraph', {detail}));
-    }
+    if (!pulls) showGraph(tab === historyTab, detail);
     window.scrollTo(0, pulls ? position : 0);
   }
   function openGraph() {
@@ -123,6 +125,15 @@
     state.dataset.status=r.Pending?'pending':(r.Status||'unknown');
     if (!r.FilesOK) el(box,'p','Список файлов неполон. Для уточнения обновите PR.','review-data-warning');
     if (r.MissingCommits) el(box,'p','Нет подтверждённого списка коммитов. Рейтинг временно недоступен.','review-data-warning');
+    renderFiles(box, r, selectFile, selectedNode);
+    renderCandidates(box, r, selectPerson, selectedNode);
+    const actions = el(box, 'div', null, 'review-panel-actions');
+    const action = !r.Active ? 'Подробнее' : board.Provider === 'GitHub' ? 'Выбрать ревьюера' : 'Назначить ревьюера';
+    btn(actions, action, () => openPR(r, r.Active), 'btn review-action');
+    if (r.Active) btn(actions, 'Все сведения PR', () => openPR(r), 'pr-text');
+  }
+
+  function renderFiles(box, r, selectFile, selectedNode) {
     el(box, 'h3', 'Изменённые файлы · '+files(r).length);
     const paths = el(box, 'div', null, 'review-files');
     for (const file of files(r)) {
@@ -133,10 +144,14 @@
       if(file.excluded) row.title='Изменённый файл исключён из расчёта';
     }
     if(!files(r).length)el(paths,'p','Файлы пока не загружены.');
+  }
+
+  function renderCandidates(box, r, selectPerson, selectedNode) {
     el(box, 'h3', 'Кого пригласить на ревью');
+    const candidates = top(r);
     const total = files(r).filter(f => !f.excluded).length;
     const list=el(box,'div',null,'review-candidate-list');
-    for (const c of top(r)) {
+    for (const c of candidates) {
       const row=btn(list,'',()=>selectPerson(c.Key),'review-candidate');
       row.setAttribute('aria-pressed',String(selectedNode?.author?.id===c.Key));
       const line=el(row,'span',null,'review-line');
@@ -151,15 +166,12 @@
         bar.max=1;bar.value=Math.max(0,Math.min(1,c.Parts[0]));bar.setAttribute('aria-label','Покрытие файлов: '+pct(c.Parts[0]));
       }
     }
-    if (!top(r).length) el(box, 'p', 'Недостаточно подтверждённой истории для рекомендации.','review-data-warning');
-    else if(top(r).length<2)el(box,'p','Доступно меньше двух кандидатов.','review-data-warning');
+    if (!candidates.length) el(box, 'p', 'Недостаточно подтверждённой истории для рекомендации.','review-data-warning');
+    else if (candidates.length < 2)el(box,'p','Доступно меньше двух кандидатов.','review-data-warning');
     if (assigned(r).length) el(box, 'p', 'Назначены · ' + assigned(r).map(name).join(', '));
-    const actions=el(box,'div',null,'review-panel-actions');
-    const action = !r.Active ? 'Подробнее' : board.Provider === 'GitHub' ? 'Выбрать ревьюера' : 'Назначить ревьюера';
-    btn(actions, action, () => openPR(r, r.Active), 'btn review-action');
-    if (r.Active) btn(actions,'Все сведения PR',()=>openPR(r),'pr-text');
   }
-  function analyze(r, refresh = false) {
+
+  function pullGraph(r) {
     const authors=new Map(), preferred=top(r).map(c=>c.Key);
     const authorKey=r.author_login || (r.author_name ? '#author:'+r.iid : null);
     const actualFiles=files(r).filter(f=>typeof f.path==='string'&&f.path.length);
@@ -181,11 +193,15 @@
       return {path:f.path,edges,commits:edges.reduce((s,e)=>s+e.commits,0),excluded:!!f.excluded,
         additions:f.additions,deletions:f.deletions,previousPath:f.previous_path};
     });
+    return {
+      summary: (box, selectFile, selectPerson, node) => summary(box, r, selectFile, selectPerson, node),
+      pull: true, pr: {iid: r.iid, title: r.title}, authors, files: changes, matches: changes.length,
+    };
+  }
+
+  function analyze(r) {
     picker.value = String(r.iid);
-    const detail = {summary:(box, selectFile, selectPerson, node) => summary(box,r,selectFile,selectPerson,node),
-      pull:true,pr:{iid:r.iid,title:r.title},authors,files:changes,matches:changes.length};
-    if (refresh) graph.dispatchEvent(new CustomEvent('pullgraph', {detail}));
-    else show(graphTab, detail);
+    show(graphTab, pullGraph(r));
   }
   function options(field,title,entries) {
     const selected=field.value;
@@ -193,21 +209,35 @@
     for(const [k,v] of entries) field.add(new Option(v,k));
     if([...field.options].some(o=>o.value===selected)) field.value=selected;
   }
-  function render() {
-    const b=board;
+  // Выбираем первый ожидающий PR в том же порядке, что и в списке.
+  function comparePulls(a, b) {
+    const start = r => Date.parse(r.Start || r.created_at) || 0;
+    return Number(b.Active) - Number(a.Active) ||
+      Number(b.Pending) - Number(a.Pending) ||
+      start(a) - start(b) || a.iid - b.iid;
+  }
+
+  function renderPicker() {
     const selected = picker.value;
-    const rows = b.Rows.filter(r => r.Active || files(r).length)
-      .sort((a,b)=>Number(b.Active)-Number(a.Active)||Number(b.Pending)-Number(a.Pending)||
-        (Date.parse(a.Start||a.created_at)||0)-(Date.parse(b.Start||b.created_at)||0)||Number(a.iid)-Number(b.iid));
-    options(picker, 'Структура репозитория', rows.map(r => [r.iid, '#' + r.iid + ' · ' + r.title]));
-    const first = selectFirst(rows);
-    const count=$('count');if(count)count.textContent=String(b.Rows.filter(r=>r.Active).length);
-    if (initial && first) picker.value = String(first.iid);
-    if (!initial && selected && current === graphTab && graph.classList.contains('analyzing')) {
-      const row = rows.find(r => String(r.iid) === selected);
-      if (row) analyze(row, true);
-      else {picker.value=first?String(first.iid):'';openGraph();}
+    const rows = board.Rows.filter(r => r.Active || files(r).length).sort(comparePulls);
+    options(picker, graphModes.tree.title, rows.map(r => [r.iid, '#' + r.iid + ' · ' + r.title]));
+    $('count').textContent = String(rows.filter(r => r.Active).length);
+    const first = rows.find(r => r.Active);
+    if (!current && first) picker.value = String(first.iid);
+    if (!selected || current !== graphTab || !graph.classList.contains('analyzing')) return;
+    const row = rows.find(r => String(r.iid) === selected);
+    if (row) {
+      // Обновляем данные под открытым диалогом, сохраняя прокрутку и вкладку.
+      graph.dispatchEvent(new CustomEvent('pullgraph', {detail: pullGraph(row)}));
+    } else {
+      picker.value = first ? String(first.iid) : '';
+      openGraph();
     }
+  }
+
+  function render() {
+    const b = board;
+    renderPicker();
     $('config').disabled=false;
     $('update').textContent=(b.Provider || 'Нет подключения')+' · Обновлено '+date(b.Updated);
     $('sync').disabled=!b.Provider;
@@ -433,6 +463,6 @@
   document.getElementById('flow').addEventListener('reviewassignments',()=>request());
   $('config').disabled=true;
   if (location.hash === '#pulls') show(pullTab);
-  request().then(() => { if (initial) openGraph(); });
+  request().then(() => { if (!current) openGraph(); });
   $('legacy').ontoggle=()=>{if($('legacy').open)request()};
 })();

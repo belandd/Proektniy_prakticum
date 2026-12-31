@@ -297,10 +297,13 @@ curl -H "Authorization: Bearer $API_TOKEN" "localhost:8080/api/projects/1/metric
 ## Тесты
 
 ```bash
-make test              # go vet + все тесты с -race
+make test              # go vet + модульные и HTTP-тесты с -race
+make test-ui           # интерфейс в jsdom и опционально в Chromium
 make test-integration  # полный цикл на реальном публичном репозитории (нужен интернет)
 make cover
 ```
+
+Для `make test-ui` нужны Node.js и jsdom. [Инструкция по запуску](docs/test-cases.md#регрессия-трёх-режимов-графа-pr-и-адаптивного-интерфейса) включает настройку Chromium.
 
 Для дополнительной проверки на реальном Т1 Код задайте в окружении `TP_IT_T1_URL` (HTTPS),
 `TP_IT_T1_PROJECT` и `TP_IT_T1_TOKEN` с правами чтения. Команда `make test-integration` прочитает

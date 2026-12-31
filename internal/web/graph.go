@@ -1,7 +1,6 @@
 package web
 
 import (
-	"fmt"
 	"net/http"
 
 	"teampulse/internal/httpx"
@@ -19,7 +18,7 @@ func (h *Handler) graph(w http.ResponseWriter, r *http.Request) {
 	}
 	b := h.base(r, "Граф PR — "+p.Name)
 	b.Project, b.Tab = p, "graph"
-	b.DashboardURL = fmt.Sprintf("/projects/%d?%s", p.ID, f.Query())
+	b.Links = f.projectLinks(p.ID)
 	h.render(w, r, http.StatusOK, "graph.html", struct {
 		Base
 		Filter Filter

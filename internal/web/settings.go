@@ -62,6 +62,7 @@ func (h *Handler) renderSettings(w http.ResponseWriter, r *http.Request, p *doma
 		}
 	}
 	v.Project, v.Tab, v.Error = p, "settings", errMsg
+	v.Links = Filter{}.projectLinks(p.ID)
 	h.render(w, r, status, "settings.html", v)
 }
 

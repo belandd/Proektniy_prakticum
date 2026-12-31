@@ -46,16 +46,16 @@
     <div class="project-menu project-header-menu" id="project-menu">
     {{with .Project}}
     <nav class="tabs" id="project-nav" aria-label="Разделы проекта">
-      <a href="{{if $.DashboardURL}}{{$.DashboardURL}}{{else}}/projects/{{.ID}}{{end}}" {{if eq $.Tab "overview"}}aria-current="page"{{end}}>Обзор</a>
-      <a href="{{if $.DashboardURL}}{{$.DashboardURL}}&view=analytics{{else}}/projects/{{.ID}}?view=analytics{{end}}" {{if or (eq $.Tab "analytics") (eq $.Tab "delivery")}}aria-current="page"{{end}}>Аналитика</a>
-      <a href="{{if $.DashboardURL}}{{$.DashboardURL}}&view=team{{else}}/projects/{{.ID}}?view=team{{end}}" {{if eq $.Tab "team"}}aria-current="page"{{end}}>Команда</a>
-      <a href="{{if $.GraphURL}}{{$.GraphURL}}{{else}}/projects/{{.ID}}/graph{{end}}" {{if eq $.Tab "graph"}}aria-current="page"{{end}}>Граф PR</a>
-      <a href="{{if $.BoardURL}}{{$.BoardURL}}{{else}}/projects/{{.ID}}/board{{end}}" {{if eq $.Tab "board"}}aria-current="page"{{end}}>Доска</a>
-      <a href="{{if $.ReportsURL}}{{$.ReportsURL}}{{else}}/projects/{{.ID}}/reports{{end}}" {{if eq $.Tab "reports"}}aria-current="page"{{end}}>Отчёты</a>
-      <a class="mobile-link" href="/projects/{{.ID}}/delivery">Журнал поставки</a>
-      <a class="mobile-link" href="/projects/{{.ID}}?view=analytics#agents">Разработка с ИИ</a>
-      <a class="mobile-link" href="/projects/{{.ID}}/graph#pulls">Очередь PR</a>
-      <a class="mobile-link" href="/projects/{{.ID}}?view=team#scoring-policy">Правила оценки</a>
+      <a href="{{$.Links.Overview}}" {{if eq $.Tab "overview"}}aria-current="page"{{end}}>Обзор</a>
+      <a href="{{$.Links.Analytics}}" {{if or (eq $.Tab "analytics") (eq $.Tab "delivery")}}aria-current="page"{{end}}>Аналитика</a>
+      <a href="{{$.Links.Team}}" {{if eq $.Tab "team"}}aria-current="page"{{end}}>Команда</a>
+      <a href="{{$.Links.Graph}}" {{if eq $.Tab "graph"}}aria-current="page"{{end}}>Граф PR</a>
+      <a href="{{$.Links.Board}}" {{if eq $.Tab "board"}}aria-current="page"{{end}}>Доска</a>
+      <a href="{{$.Links.Reports}}" {{if eq $.Tab "reports"}}aria-current="page"{{end}}>Отчёты</a>
+      <a class="mobile-link" href="{{$.Links.Delivery}}">Журнал поставки</a>
+      <a class="mobile-link" href="{{$.Links.Analytics}}#agents">Разработка с ИИ</a>
+      <a class="mobile-link" href="{{$.Links.Graph}}#pulls">Очередь PR</a>
+      <a class="mobile-link" href="{{$.Links.Team}}#scoring-policy">Правила оценки</a>
       <a class="mobile-link" href="/projects">Все проекты</a>
     </nav>
     {{end}}
@@ -79,13 +79,13 @@
     <a href="/projects">Проекты</a><span aria-hidden="true">/</span>
     {{if or (eq .Tab "overview") (not .Tab)}}<span aria-current="page">Проект</span>
     {{else}}
-    <a href="{{if .DashboardURL}}{{.DashboardURL}}{{else}}/projects/{{.Project.ID}}{{end}}">Проект</a><span aria-hidden="true">/</span>
+    <a href="{{.Links.Overview}}">Проект</a><span aria-hidden="true">/</span>
     {{if eq .Tab "graph"}}<span id="graph-crumb" aria-current="page">Граф PR</span>
     {{else if eq .Tab "analytics"}}<span aria-current="page">Аналитика</span>
     {{else if eq .Tab "team"}}
-      {{if contains .CurrentURL "/authors/"}}<a href="{{if .DashboardURL}}{{.DashboardURL}}&view=team{{else}}/projects/{{.Project.ID}}?view=team{{end}}">Команда</a><span aria-hidden="true">/</span><span aria-current="page">Мой вклад</span>
+      {{if contains .CurrentURL "/authors/"}}<a href="{{.Links.Team}}">Команда</a><span aria-hidden="true">/</span><span aria-current="page">Мой вклад</span>
       {{else}}<span aria-current="page">Команда</span>{{end}}
-    {{else if eq .Tab "delivery"}}<a href="{{if .DashboardURL}}{{.DashboardURL}}&view=analytics{{else}}/projects/{{.Project.ID}}?view=analytics{{end}}">Аналитика</a><span aria-hidden="true">/</span><span aria-current="page">Журнал поставки</span>
+    {{else if eq .Tab "delivery"}}<a href="{{.Links.Analytics}}">Аналитика</a><span aria-hidden="true">/</span><span aria-current="page">Журнал поставки</span>
     {{else if eq .Tab "board"}}<span aria-current="page">Доска</span>
     {{else if eq .Tab "reports"}}<span aria-current="page">Отчёты</span>
     {{else if eq .Tab "settings"}}<span aria-current="page">Настройки</span>

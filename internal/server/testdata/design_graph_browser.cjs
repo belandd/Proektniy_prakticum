@@ -181,6 +181,12 @@ async function run() {
           assert.deepEqual(cards.details,["Среднее время до слияния","Выпусков за период","Открытых PR на конец периода"],"extra delivery metric values retained");
           await screenshot((label==="Обзор"?"dashboard-overview":"dashboard-analytics")+"-"+width);
         }
+        if(label==="Доска"){
+          await check("document.querySelector('.board-header h1').textContent==='Доска' && getComputedStyle(document.querySelector('.board-header .crumbs')).display!=='none'", "board heading and project name");
+          await check("getComputedStyle(document.querySelector('.board-column')).backgroundColor==='rgb(244, 244, 244)' && getComputedStyle(document.querySelector('.board-card')).borderRadius==='16px'", "rounded cards on light gray columns");
+          if(width>760) await check("getComputedStyle(document.querySelector('.board-column')).borderRadius==='24px' && document.querySelector('.board-column').offsetWidth===288", "original board column dimensions");
+          await screenshot("kanban-"+width);
+        }
         const closed=await headerGeometry();
         let opened=null, afterScroll=null;
         requireHeader(closed.active.length===1&&closed.active[0]===label,"single active tab@"+width,label);

@@ -157,20 +157,17 @@ func (h *Handler) owned(next http.Handler) http.Handler {
 
 // Base — общие данные всех страниц.
 type Base struct {
-	Title        string
-	User         domain.User
-	CSRF         string
-	Flash        string
-	Error        string
-	Project      *domain.Project
-	Tab          string
-	Refresh      bool // автообновление страницы во время синхронизации
-	GraphURL     string
-	DashboardURL string
-	BoardURL     string
-	ReportsURL   string
-	CurrentURL   string
-	Shared       bool
+	Title      string
+	User       domain.User
+	CSRF       string
+	Flash      string
+	Error      string
+	Project    *domain.Project
+	Tab        string
+	Refresh    bool // автообновление страницы во время синхронизации
+	Links      projectLinks
+	CurrentURL string
+	Shared     bool
 }
 
 func (h *Handler) base(r *http.Request, title string) Base {

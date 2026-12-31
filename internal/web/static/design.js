@@ -115,6 +115,7 @@
 
   function filters(nav) {
     const items = [...document.querySelectorAll(nav.dataset.filter)];
+    if (!items.length && nav.dataset.filter === ".board-card") return;
     nav.hidden = false;
     nav.addEventListener("click", event => {
       const button = event.target.closest("button");

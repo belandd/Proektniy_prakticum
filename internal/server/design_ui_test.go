@@ -24,6 +24,9 @@ func TestDesignUI(t *testing.T) {
 	if _, err = e.app.Sync(t.Context(), p.ID); err != nil {
 		t.Fatal(err)
 	}
+	if err = e.app.Store.SaveTeam(t.Context(), &domain.Team{ProjectID: p.ID, Name: "Backend"}); err != nil {
+		t.Fatal(err)
+	}
 	for _, extra := range []domain.Project{
 		{OwnerID: user.ID, Name: "Orbit Web", RepoURL: "https://github.com/team/orbit-web.git", Provider: domain.ProviderNone, Branch: "main"},
 		{OwnerID: user.ID, Name: "Orbit Mobile", RepoURL: "https://example.org/team/orbit-mobile.git", Provider: domain.ProviderT1Code},

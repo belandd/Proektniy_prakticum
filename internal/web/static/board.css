@@ -1,5 +1,16 @@
-/* Only board pages load this sheet. Match the responsive Figma kanban without
-   changing the common workspace or its filters, charts and tables. */
+/* Keep the original board spacing and surfaces local to this page. */
+body:has(.page .board-header) { background: var(--bg); }
+main.page { max-width: 1280px; --radius: 24px; }
+:root:not([data-theme=dark]) main.page { --ink: #2a2a2d; color: var(--ink); }
+.page > .trail { display: none; }
+.page .board-header .hero-title .crumbs { display: flex; overflow-wrap: anywhere; }
+.page .board-header .display-xl { line-height: 1; letter-spacing: -.02em; }
+.page .board-scroll .board-column { background: var(--surface); border-radius: var(--radius); }
+.page .board-scroll .board-card { background: var(--bg); border-radius: 16px; }
+.page .board-add-card > .btn-white { background: var(--bg); border-color: var(--bg); }
+.page .board-add-card > .btn-white:hover:not(:disabled) { background: var(--accent-soft); color: var(--ink); }
+:root[data-theme=dark] .page .board-scroll .board-column { background: var(--canvas); }
+
 .board-card-weight {
   display: inline;
   max-width: 100%;
@@ -13,22 +24,9 @@
 .board-card-weight .weight-author { color: var(--muted); font-weight: 400; white-space: normal; }
 .board-dialog-head, .board-modal-scrim { display: none; }
 
-/* Frame 005: cards sit on lighter surfaces than their lanes. Keep metadata
-   and actual column/card counts dynamic instead of hard-coding the sample. */
-.page .board-scroll .board-column { background: #f4f4f4; }
-.page .board-scroll .board-column .board-card { background: var(--bg); }
-:root[data-theme=dark] .page .board-scroll .board-column { background: var(--canvas); }
-@media (min-width: 1025px) {
-  .board-scroll .board-track { width: 100%; gap: 20px; }
-  .board-scroll .board-column {
-    flex: 0 0 max(250px, calc((100% - 60px) / 4)); min-width: 0; padding: 20px;
-  }
-}
-@media (min-width: 761px) and (max-width: 1024px) {
-  .board-scroll .board-track {
-    width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px;
-  }
-  .board-scroll .board-column { min-width: 0; width: 100%; padding: 20px; }
+@media (min-width: 761px) {
+  .board-scroll .board-track { display: flex; width: max-content; gap: 16px; }
+  .board-scroll .board-column { width: 288px; padding: 16px; }
 }
 
 @media (max-width: 760px) {

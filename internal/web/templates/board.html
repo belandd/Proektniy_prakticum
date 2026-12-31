@@ -19,12 +19,12 @@
 {{define "content"}}
 <section class="board-header">
   <div class="hero-title">
-    <div class="crumbs"><a href="{{.DashboardURL}}">{{.Project.Name}}</a></div>
-    <h1 class="display-xl">Доска задач</h1>
+    <div class="crumbs"><a href="{{.Links.Overview}}">{{.Project.Name}}</a></div>
+    <h1 class="display-xl">Доска</h1>
   </div>
   <details class="board-create" data-board-overlay="popover" data-context="{{.Project.Name}} · Доска" {{if not .Board.Columns}}open{{end}}>
     <summary class="btn btn-accent"><span aria-hidden="true">+</span> Добавить столбец</summary>
-    <form method="post" action="{{.BoardURL}}" class="board-form">
+    <form method="post" action="{{.Links.Board}}" class="board-form">
       {{template "boardTokens" .}}
       <label class="field">Название столбца<input name="title" maxlength="80" required></label>
       {{template "columnLabel" ""}}
@@ -36,7 +36,7 @@
 {{if and .Available .Board.Columns}}
 <details class="block board-issue-link" data-board-overlay="drawer" data-context="{{.Project.Name}} · Доска">
   <summary>Связать задачу из Т1 Код</summary>
-  <form method="post" action="{{.BoardURL}}" class="board-form">
+  <form method="post" action="{{.Links.Board}}" class="board-form">
     {{template "boardTokens" .}}
     <label class="field">Задача Т1 Код
       <select name="issue" required>
@@ -73,7 +73,7 @@
       </div>
         <details class="board-column-menu" data-board-overlay="popover" data-context="Карточек в столбце: {{len .Cards}}">
           <summary title="Настроить столбец" aria-label="Настроить столбец «{{.Title}}»">⋯</summary>
-          <form method="post" action="{{$.BoardURL}}" class="board-form">
+          <form method="post" action="{{$.Links.Board}}" class="board-form">
             {{template "boardTokens" $}}
             <input type="hidden" name="column" value="{{.ID}}">
             <label class="field">Название<input name="title" value="{{.Title}}" maxlength="80" required></label>
@@ -120,7 +120,7 @@
               {{end}}
               {{with .Description}}<span class="board-card-preview">{{.}}</span>{{end}}
             </summary>
-            <form method="post" action="{{$.BoardURL}}" class="board-form">
+            <form method="post" action="{{$.Links.Board}}" class="board-form">
               {{template "boardTokens" $}}
               <input type="hidden" name="card" value="{{.ID}}">
               <label class="field">Название<input name="title" value="{{.Title}}" maxlength="120" required></label>
@@ -167,7 +167,7 @@
       </div>
       <details class="board-add-card" data-board-overlay="drawer" data-context="Доска · {{.Title}}">
         <summary class="btn btn-white"><span aria-hidden="true">+</span> Добавить карточку</summary>
-        <form method="post" action="{{$.BoardURL}}" class="board-form">
+        <form method="post" action="{{$.Links.Board}}" class="board-form">
           {{template "boardTokens" $}}
           <input type="hidden" name="column" value="{{.ID}}">
           <label class="field">Название<input name="title" maxlength="120" required></label>
@@ -182,7 +182,7 @@
     {{end}}
   </div>
 </div>
-<form class="board-move-form" method="post" action="{{.BoardURL}}" hidden>
+<form class="board-move-form" method="post" action="{{.Links.Board}}" hidden>
   {{template "boardTokens" .}}
   <input type="hidden" name="action" value="card-move">
   <input type="hidden" name="card">

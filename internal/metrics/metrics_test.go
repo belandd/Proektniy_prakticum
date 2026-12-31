@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -164,6 +165,20 @@ func TestPercentile(t *testing.T) {
 	eq(t, "p85", percentile([]float64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, 0.85), 9.5)
 	if median(nil) != nil {
 		t.Error("медиана пустого набора должна быть nil")
+	}
+}
+
+func TestMedianAndP85(t *testing.T) {
+	if med, p85 := medianAndP85(nil); med != nil || p85 != nil {
+		t.Fatal("у пустой выборки оба показателя должны отсутствовать")
+	}
+	values := []float64{5, 1, 4, 2}
+	original := slices.Clone(values)
+	med, p85 := medianAndP85(values)
+	eq(t, "медиана", med, 3)
+	eq(t, "p85", p85, 4.55)
+	if !slices.Equal(values, original) {
+		t.Fatal("расчёт изменил порядок входных данных")
 	}
 }
 

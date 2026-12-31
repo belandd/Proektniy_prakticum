@@ -185,27 +185,25 @@ func (a *App) LoadReport(ctx context.Context, id int64) (*report.Data, domain.St
 
 // DefaultPeriod — последние days дней, включая сегодняшний (UTC).
 func DefaultPeriod(days int, now time.Time) domain.Period {
+	now = now.UTC()
 	end := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
 	return domain.Period{From: end.AddDate(0, 0, -days), To: end}
 }
 
 // ParsePeriod разбирает даты YYYY-MM-DD (to — включительно).
 func ParsePeriod(from, to string, now time.Time) (domain.Period, error) {
-	if from == "" && to == "" {
-		return DefaultPeriod(30, now), nil
-	}
-	p := DefaultPeriod(30, now)
-	var err error
+	const defaultDays = 30
+	p := DefaultPeriod(defaultDays, now)
 	if to != "" {
-		t, e := time.Parse("2006-01-02", to)
-		if e != nil {
+		t, err := time.Parse(time.DateOnly, to)
+		if err != nil {
 			return p, fmt.Errorf("%w: дата конца должна быть в формате ГГГГ-ММ-ДД", domain.ErrInvalid)
 		}
-		p.To = t.AddDate(0, 0, 1)
-		p.From = p.To.AddDate(0, 0, -30)
+		p = DefaultPeriod(defaultDays, t)
 	}
 	if from != "" {
-		p.From, err = time.Parse("2006-01-02", from)
+		var err error
+		p.From, err = time.Parse(time.DateOnly, from)
 		if err != nil {
 			return p, fmt.Errorf("%w: дата начала должна быть в формате ГГГГ-ММ-ДД", domain.ErrInvalid)
 		}

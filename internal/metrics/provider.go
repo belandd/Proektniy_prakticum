@@ -67,8 +67,7 @@ func computeProvider(ds *domain.Dataset, p domain.Period, f Filter, opt Options,
 		avg := totalHours / float64(len(lead))
 		sm.MRLeadTimeMeanH = &avg
 	}
-	sm.MRLeadTimeMedianH = median(lead)
-	sm.MRLeadTimeP85H = percentile(lead, 0.85)
+	sm.MRLeadTimeMedianH, sm.MRLeadTimeP85H = medianAndP85(lead)
 	sm.FirstReviewMedianH = median(firstReview)
 	sm.MedianMRSize = median(mrSizes)
 	sm.LargeMRShare = ratio(large, len(mrSizes))
@@ -76,16 +75,16 @@ func computeProvider(ds *domain.Dataset, p domain.Period, f Filter, opt Options,
 
 	var cycle []float64
 	for _, is := range ds.Issues {
-		if f.has(is.AssigneeID) && openAtEnd(p.To, is.CreatedAt, is.State, is.ClosedAt, nil) {
+		if !f.has(is.AssigneeID) {
+			continue
+		}
+		if openAtEnd(p.To, is.CreatedAt, is.State, is.ClosedAt, nil) {
 			sm.OpenIssues++
 		}
-		if p.Contains(is.CreatedAt) && (f == nil || f.has(is.AssigneeID)) {
+		if p.Contains(is.CreatedAt) {
 			sm.IssuesOpened++
 		}
 		if is.ClosedAt == nil || !p.Contains(*is.ClosedAt) {
-			continue
-		}
-		if f != nil && !f.has(is.AssigneeID) {
 			continue
 		}
 		sm.IssuesClosed++

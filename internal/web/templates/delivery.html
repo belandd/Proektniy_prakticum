@@ -6,7 +6,7 @@
     <h1 class="display-xl">Журнал поставки</h1>
     <p class="lead">Все даты и время в журнале вводятся в UTC.</p>
   </div>
-  <a class="btn btn-accent" href="{{.DashboardURL}}&view=analytics">К аналитике →</a>
+  <a class="btn btn-accent" href="{{.Links.Analytics}}">К аналитике →</a>
 </section>
 {{if .Summary}}
 <form class="filterbar" method="get">
@@ -25,13 +25,16 @@
   <div><strong>{{hours $snap.Summary.MRLeadTimeMeanH}}</strong>Среднее время до слияния</div>
 </section>
 <nav class="quick filters"><a href="#work">Задачи</a><a href="#reviews">Ревью</a><a href="#releases">Выпуски</a>
-<a href="{{.DashboardURL}}&view=analytics#agents">Разработка с ИИ →</a></nav>
+<a href="{{.Links.Analytics}}#agents">Разработка с ИИ →</a></nav>
 <p class="note">Фильтры меняют показатели. В журнале ниже доступны все записи проекта.</p>
 {{end}}
 <section class="panel block" id="work">
   <h2 class="display-s">Фактическое время по принятой задаче</h2>
   {{if .Tasks}}
     <form method="get" action="/projects/{{.Project.ID}}/delivery#work" class="filterbar">
+      <input type="hidden" name="from" value="{{.Filter.From}}">
+      <input type="hidden" name="to" value="{{.Filter.To}}">
+      {{if .Filter.TeamID}}<input type="hidden" name="team" value="{{.Filter.TeamID}}">{{end}}
       <label class="inline">Задача
         <select name="task" required>
           <option value="">Выберите карточку</option>
@@ -90,13 +93,13 @@
     <label class="field">Кто ответил<select name="reviewer"><option value="">Нет ответа</option>{{range .Authors}}<option value="{{.ID}}" {{if eq .ID $.Review.ReviewerID}}selected{{end}}>{{.Name}}</option>{{end}}</select></label>
     <div class="row-actions">
       <button class="btn btn-accent" name="action" value="review">Сохранить PR/MR</button>
-      {{if .Review.Ref}}<button class="btn btn-danger" name="action" value="review-delete" formnovalidate>Удалить запись</button><a href="/projects/{{.Project.ID}}/delivery#reviews">Добавить другой PR/MR</a>{{end}}
+      {{if .Review.Ref}}<button class="btn btn-danger" name="action" value="review-delete" formnovalidate>Удалить запись</button><a href="{{.Links.Delivery}}#reviews">Добавить другой PR/MR</a>{{end}}
     </div>
   </form>
   {{if .Reviews}}
   <div class="table-wrap">
     <table class="t"><thead><tr><th>PR/MR</th><th>Готов к ревью</th><th>Первый ответ</th></tr></thead><tbody>
-      {{range .Reviews}}<tr><td><a href="?review={{.Ref}}#reviews">{{.Ref}}</a></td><td>{{.ReadyAt.Format "02.01.2006 15:04"}}</td><td>{{with .ReviewedAt}}{{.Format "02.01.2006 15:04"}}{{else}}Ожидает{{end}}</td></tr>{{end}}
+      {{range .Reviews}}<tr><td><a href="{{$.Links.Delivery}}&amp;review={{urlquery .Ref}}#reviews">{{.Ref}}</a></td><td>{{.ReadyAt.Format "02.01.2006 15:04"}}</td><td>{{with .ReviewedAt}}{{.Format "02.01.2006 15:04"}}{{else}}Ожидает{{end}}</td></tr>{{end}}
     </tbody></table>
   </div>
   {{end}}
@@ -144,13 +147,13 @@
     </label>
     <div class="row-actions">
       <button class="btn btn-accent" name="action" value="release">Сохранить изменение</button>
-      {{if .Change.Ref}}<button class="btn btn-danger" name="action" value="release-delete" formnovalidate>Удалить запись</button><a href="/projects/{{.Project.ID}}/delivery#releases">Добавить другое изменение</a>{{end}}
+      {{if .Change.Ref}}<button class="btn btn-danger" name="action" value="release-delete" formnovalidate>Удалить запись</button><a href="{{.Links.Delivery}}#releases">Добавить другое изменение</a>{{end}}
     </div>
   </form>
   {{if .Changes}}
   <div class="table-wrap">
     <table class="t"><thead><tr><th>Изменение</th><th>Выпуск</th><th>Инцидент</th></tr></thead><tbody>
-      {{range .Changes}}<tr><td><a href="?change={{.Ref}}#releases">{{.Ref}}</a></td><td>{{.ReleasedAt.Format "02.01.2006 15:04"}}</td><td>{{with .IncidentAt}}{{.Format "02.01.2006 15:04"}}{{else}}—{{end}}</td></tr>{{end}}
+      {{range .Changes}}<tr><td><a href="{{$.Links.Delivery}}&amp;change={{urlquery .Ref}}#releases">{{.Ref}}</a></td><td>{{.ReleasedAt.Format "02.01.2006 15:04"}}</td><td>{{with .IncidentAt}}{{.Format "02.01.2006 15:04"}}{{else}}—{{end}}</td></tr>{{end}}
     </tbody></table>
   </div>
   {{end}}

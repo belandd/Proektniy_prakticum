@@ -6,7 +6,7 @@
     <h1 class="display-xl">Отчёты</h1>
   </div>
   <p class="lead">Хранятся в HTML (печать в PDF), Markdown, CSV и JSON. Каждую неделю планировщик формирует еженедельный отчёт сам.</p>
-  <a class="btn btn-accent" href="{{.DashboardURL}}&view=analytics">К аналитике →</a>
+  <a class="btn btn-accent" href="{{.Links.Analytics}}">К аналитике →</a>
 </section>
 <nav class="quick filters" aria-label="Период отчёта">
   {{range .Filter.Presets}}<a href="/projects/{{$p.ID}}/reports?days={{.}}&team={{$.Filter.TeamID}}" {{if eq . $.Filter.Preset}}aria-current="true"{{end}}>{{if eq . 84}}12 недель{{else}}{{.}} дн{{end}}</a>{{end}}

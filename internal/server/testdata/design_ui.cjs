@@ -130,6 +130,24 @@ async function run() {
   const overview = await page("/projects/1");
   assert.deepEqual([...overview.querySelectorAll(".topbar .tabs a:not(.mobile-link)")].map(a => a.textContent),
     ["Обзор", "Аналитика", "Команда", "Граф PR", "Доска", "Отчёты"]);
+  const filters = {from: "2026-01-01", to: "2026-01-31", team: "1"};
+  for (const section of ["", "/graph", "/board", "/reports", "/delivery"]) {
+    const pageURL = "/projects/1" + section + "?" + new URLSearchParams(filters);
+    const nav = (await page(pageURL)).querySelector("#project-nav");
+    const links = [...nav.querySelectorAll("a")].map(a => new URL(a.href));
+    assert.deepEqual(links.slice(0, 6).map(url => url.pathname),
+      ["/projects/1", "/projects/1", "/projects/1", "/projects/1/graph", "/projects/1/board", "/projects/1/reports"]);
+    assert.deepEqual(links.slice(0, 3).map(url => url.searchParams.get("view")), [null, "analytics", "team"]);
+    for (const url of links) {
+      if (url.pathname === "/projects") {
+        assert.equal(url.search, "");
+        continue;
+      }
+      for (const [key, value] of Object.entries(filters)) {
+        assert.equal(url.searchParams.get(key), value, pageURL + " → " + url.href);
+      }
+    }
+  }
   const metricLabels = doc => [...doc.querySelectorAll(".dashboard-metrics .metricbox")].map(n=>n.firstChild.textContent.trim());
   assert.deepEqual(metricLabels(overview), ["Индекс качества","Коммиты","Коммиты с тестами","Разработчики"]);
   const analytics = await page("/projects/1?view=analytics");

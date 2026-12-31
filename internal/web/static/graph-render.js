@@ -8,18 +8,29 @@ function drawTeamPulseGraph(ctx, {w, h, panX, panY, scale, nodes, links, folders
   const y = n => h / 2 + panY + n.y * scale;
   const styles = getComputedStyle(ctx.canvas?.closest?.('.graph') || document.documentElement);
   const theme = (key,fallback) => styles.getPropertyValue('--'+key).trim() || fallback;
-  const palette = {accent:theme('accent','#1DAFF7'),peer:theme('peer','#495E70'),file:theme('file','#8B9CA9'),folder:theme('folder','#0B79B2')};
+  const palette = {
+    accent: theme('accent', '#1DAFF7'),
+    peer: theme('peer', '#495E70'),
+    file: theme('file', '#8B9CA9'),
+    folder: theme('folder', '#0B79B2'),
+    recommendation: theme('graph-recommended', '#1DAFF7'),
+    edge: theme('graph-edge', '#8b9ca9'),
+  };
   const nodeColor = n => palette[n.colorToken] || n.color || palette.file;
-  const dark = document.documentElement.dataset.theme === 'dark';
+  const opacity = document.documentElement.dataset.theme === 'dark'
+    ? {recommendation: .65, change: .65, edge: .50}
+    : {recommendation: .41, change: .49, edge: .34};
   for (const {source, target, weight, kind} of links) {
     const lit = focus === source || focus === target ||
       (focus?.center && source.files) || (focus?.folder && target === focus.folder);
     if (lit) { visible.add(source); visible.add(target); }
-    const recommendation=kind==='recommendation';
-    ctx.globalAlpha = lit ? .88 : focus ? .08 : recommendation ? (dark ? .65 : .41) : kind==='change' ? (dark ? .65 : .49) : (dark ? .50 : .34);
-    ctx.strokeStyle = recommendation ? theme('graph-recommended','#1DAFF7') : lit ? nodeColor(source) : kind==='change' ? theme('accent','#1DAFF7') : theme('graph-edge','#8b9ca9');
+    const recommendation = kind === 'recommendation';
+    ctx.globalAlpha = lit ? .88 : focus ? .08 : opacity[kind] ?? opacity.edge;
+    if (recommendation) ctx.strokeStyle = palette.recommendation;
+    else if (lit) ctx.strokeStyle = nodeColor(source);
+    else ctx.strokeStyle = kind === 'change' ? palette.accent : palette.edge;
     ctx.lineWidth = (.6 + Math.log1p(Math.max(0,Number(weight)||0)) * .45) * Math.min(scale, 1.5);
-    // Dashed links mean a recommendation (not a witnessed work relation).
+    // Пунктиром отмечены рекомендации ревьюеров.
     ctx.setLineDash?.(recommendation ? [4,4] : []);
     ctx.beginPath();
     ctx.moveTo(x(source), y(source));
@@ -28,6 +39,15 @@ function drawTeamPulseGraph(ctx, {w, h, panX, panY, scale, nodes, links, folders
   }
   ctx.setLineDash?.([]);
   const labels = [];
+  function drawLabel(text, cx, cy, folder) {
+    const half = ctx.measureText(text).width / 2 + 5;
+    if (labels.some(l => Math.abs(l.x - cx) < half + l.half && Math.abs(l.y - cy) < 19)) return;
+    const label = {x: cx, y: cy, half, folder};
+    labels.push(label);
+    if (folder) folderLabels.push(label);
+    ctx.strokeText(text, cx, cy);
+    ctx.fillText(text, cx, cy);
+  }
   for (const n of nodes) {
     const r = n.r * scale;
     ctx.globalAlpha = !focus || visible.has(n) ? 1 : .16;
@@ -53,14 +73,7 @@ function drawTeamPulseGraph(ctx, {w, h, panX, panY, scale, nodes, links, folders
   for (const folder of folders) {
     if (focus && !visible.has(folder)) continue;
     const text = folder.label.length > 26 ? '…/' + folder.label.slice(-23) : folder.label;
-    const half = ctx.measureText(text).width / 2 + 5;
-    const cx = x(folder), cy = y(folder) - folder.r * scale - 5;
-    if (labels.some(l => Math.abs(l.x - cx) < half + l.half && Math.abs(l.y - cy) < 19)) continue;
-    const label = {x: cx, y: cy, half, folder};
-    labels.push(label);
-    folderLabels.push(label);
-    ctx.strokeText(text, cx, cy);
-    ctx.fillText(text, cx, cy);
+    drawLabel(text, x(folder), y(folder) - folder.r * scale - 5, folder);
   }
   ctx.fillStyle = theme('ink','#2A2D30');
   for (const n of [focus, ...nodes]) {
@@ -68,12 +81,7 @@ function drawTeamPulseGraph(ctx, {w, h, panX, panY, scale, nodes, links, folders
     if (!focus && !n.center && scale < (n.file ? .72 : .38)) continue;
     ctx.font = n.pr ? '600 14px Onest, sans-serif' : n.file ? '12px Onest, sans-serif' : '500 13px Onest, sans-serif';
     const text = n.label.length > 35 ? n.label.slice(0, 31) + '…' : n.label;
-    const half = ctx.measureText(text).width / 2 + 5;
-    const cx = x(n), cy = y(n) + n.r * scale + 17;
-    if (labels.some(l => Math.abs(l.x - cx) < half + l.half && Math.abs(l.y - cy) < 19)) continue;
-    labels.push({x: cx, y: cy, half});
-    ctx.strokeText(text, cx, cy);
-    ctx.fillText(text, cx, cy);
+    drawLabel(text, x(n), y(n) + n.r * scale + 17);
   }
   return folderLabels;
 }
