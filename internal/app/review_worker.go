@@ -122,6 +122,9 @@ func (s *flowState) nextRun(now time.Time) time.Time {
 			next = t
 		}
 	}
+	for _, retry := range s.AutoRetry {
+		earlier(retry)
+	}
 	for _, d := range s.Members {
 		if d.Until != "" {
 			end, err := time.ParseInLocation(time.DateOnly, d.Until, s.Policy.location())
@@ -176,6 +179,18 @@ func (a *App) reviewTick(ctx context.Context, p domain.Project) error {
 		return err
 	}
 	now := time.Now().UTC()
+	if s.AutoAssign {
+		// Список проектов мог быть прочитан до смены токена или источника.
+		p, e = a.Store.GetProject(ctx, p.ID)
+		if e != nil {
+			return e
+		}
+		for iid, retry := range s.AutoRetry {
+			if !retry.After(now) {
+				delete(s.AutoRetry, iid)
+			}
+		}
+	}
 	for k, d := range s.Members {
 		if d.Until != "" && d.Until < now.In(s.Policy.location()).Format(time.DateOnly) {
 			d.Status = "active"
@@ -188,21 +203,33 @@ func (a *App) reviewTick(ctx context.Context, p domain.Project) error {
 	if e != nil {
 		return e
 	}
+	entries, assignErr := a.assignQueue(ctx, p, v, f)
+	if assignErr != nil && !errors.Is(assignErr, domain.ErrInvalid) {
+		return assignErr
+	}
 	s.schedule(now)
 	scheduled, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	save := func() error { return a.Store.SaveFlow(context.WithoutCancel(ctx), p.ID, v, s, nil) }
-	if !bytes.Equal(before, scheduled) {
-		if e = save(); e != nil {
+	if len(entries) > 0 || !bytes.Equal(before, scheduled) {
+		if e = a.Store.SaveFlow(context.WithoutCancel(ctx), p.ID, v, s, entries...); e != nil {
 			return e
 		}
 	}
 	if s.bot().ready() {
+		save := func() error { return a.Store.SaveFlow(context.WithoutCancel(ctx), p.ID, v, s) }
 		if e = f.deliver(ctx, p.ID, save); e != nil {
 			return e
 		}
 	}
-	return a.Store.ScheduleReviews(ctx, p.ID, v, generation, s.nextRun(now))
+	// Сбой публикации не должен задерживать напоминания и сверку других PR.
+	if assignErr != nil {
+		return assignErr
+	}
+	next := s.nextRun(now)
+	if s.AutoAssign && f.RetryAt.After(now) && f.RetryAt.Before(next) {
+		next = f.RetryAt
+	}
+	return a.Store.ScheduleReviews(ctx, p.ID, v, generation, next)
 }

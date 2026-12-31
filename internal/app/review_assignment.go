@@ -147,7 +147,7 @@ func (f *flowBoard) assign(ctx context.Context, p domain.Project, gh provider.Gi
 		if err != nil {
 			return nil, invalid("%s", err)
 		}
-		if !r.matchesSnapshot(current) {
+		if !r.matchesSnapshot(current) || q.Action == "assign" && !sameReviewFiles(r.pr, current) {
 			return nil, invalid("PR изменился в GitHub, обновите очередь")
 		}
 		// В GitHub меняется только выбранный пользователь. Локальные записи

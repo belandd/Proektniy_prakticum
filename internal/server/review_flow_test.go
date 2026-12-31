@@ -113,6 +113,15 @@ func TestReviewPermissionsOverHTTP(t *testing.T) {
 	call(owner, owner.csrf, `{"Action":"member","Member":{"Login":"lead","Name":"Lead","User":"lead-test","Role":"manager","Team":"API"}}`, 200)
 	call(owner, owner.csrf, `{"Action":"member","Member":{"Login":"alex","Name":"Alex","User":"dev-test","Role":"developer","Team":"API","MaxReviews":2}}`, 200)
 	call(owner, owner.csrf, `{"Action":"member","Member":{"Login":"stranger","Name":"Other user","Team":"UI","Note":"not public"}}`, 200)
+	const enable = `{"Action":"auto_assign","Enabled":true}`
+	call(owner, "", enable, 403)
+	call(owner, "bad", enable, 403)
+	call(lead, lead.csrf, enable, 404)
+	call(dev, dev.csrf, enable, 404)
+	call(owner, owner.csrf, `{"Action":"auto_assign"}`, 400)
+	if data := call(owner, owner.csrf, `{"View":"list"}`, 200); !strings.Contains(data, `"AutoAssign":false`) {
+		t.Fatal("unexpected auto assignment")
+	}
 	if resp, html := dev.get("/"); resp.StatusCode != 200 || !strings.Contains(html, `href="`+path+`"`) || strings.Contains(html, e.repo) {
 		t.Fatal("invited user should only see the review link")
 	}
@@ -174,4 +183,9 @@ func TestReviewPermissionsOverHTTP(t *testing.T) {
 	if _, html := dev.get("/"); strings.Contains(html, `href="`+path+`"`) {
 		t.Fatal("removed member still sees project")
 	}
+	call(owner, owner.csrf, enable, 200)
+	if data := call(owner, owner.csrf, `{"View":"list"}`, 200); !strings.Contains(data, `"AutoAssign":true`) {
+		t.Fatal("auto assignment not persisted")
+	}
+	call(owner, owner.csrf, `{"Action":"auto_assign","Enabled":false}`, 200)
 }

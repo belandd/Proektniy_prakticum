@@ -12,6 +12,7 @@ import (
 )
 
 type FlowRequest struct {
+	Enabled                                                                     *bool
 	legacy                                                                      bool
 	before                                                                      []string
 	replace                                                                     string
@@ -324,6 +325,12 @@ func (a *App) ReviewFlow(ctx context.Context, p domain.Project, user string, own
 		default:
 			return nil, domain.ErrNotFound
 		}
+	}
+	if q.Action == "auto_assign" {
+		if q.Enabled == nil {
+			return nil, invalid("укажите состояние автоназначения")
+		}
+		return a.setAutoAssign(ctx, p, v, f, user, *q.Enabled)
 	}
 	if q.Action == "hide" || q.Action == "restore" {
 		if err := f.changeVisibility(q, user); err != nil {

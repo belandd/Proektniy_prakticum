@@ -306,6 +306,20 @@ main.page > #reviews #flow > .pr-bar {
 main.page > #reviews #flow > .pr-bar .flow-summary { flex: 1 1 240px; min-width: 0 }
 main.page > #reviews #flow > .pr-bar .flow-summary :is(a,strong) { color: var(--ink); font-size: 17px; font-weight: 500; overflow-wrap: anywhere }
 main.page > #reviews #flow > .pr-bar small { color: var(--muted); margin: 4px 0 0; font-size: 12px }
+#flow .flow-auto {
+  display: inline-flex; align-items: center; gap: 12px; min-height: 44px;
+  padding: 2px 8px; border: 0; border-radius: 8px; background: transparent;
+  text-align: left; font: 500 14px/18px var(--sans); cursor: pointer;
+}
+#flow .flow-auto small { font-weight: 400 }
+#flow .flow-auto:hover { background: var(--surface) }
+#flow .flow-auto:disabled { opacity: .65; cursor: progress }
+#flow .flow-track {
+  display: flex; flex: none; width: 40px; height: 24px; padding: 3px;
+  border-radius: 99px; background: var(--muted);
+}
+#flow .flow-track::after { content: ""; width: 18px; height: 18px; border-radius: 50%; background: #fff }
+#flow .flow-auto[aria-checked=true] .flow-track { justify-content: flex-end; background: var(--accent) }
 main.page > #reviews #flow .btn {
   min-height: 40px;
   height: auto;
@@ -450,6 +464,9 @@ main.page > #reviews #pr-board #pr-stats [aria-label] { color: #fff }
 main.page > #reviews #pr-board #pr-load { border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft) }
 main.page > #reviews #pr-board #pr-list > .pr-row { background: var(--bg); gap: 14px; padding: 16px; margin-top: 10px; border: 1px solid var(--line-soft) }
 main.page > #reviews #pr-board #pr-list > .pr-row:hover { background: var(--bg); border-color: var(--accent) }
+@media(max-width: 960px) {
+  main.page > #reviews #flow > .pr-bar:has(.flow-auto) .flow-summary { flex-basis: 100% }
+}
 @media(max-width: 900px) {
   main.page > #reviews #flow > .flow-list > .pr-row,
   main.page > #reviews #flow > .flow-list.flow-queue > .pr-row { grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 12px }
@@ -461,6 +478,9 @@ main.page > #reviews #pr-board #pr-list > .pr-row:hover { background: var(--bg);
   main.page > #reviews #flow .flow-menu { left: 0; right: auto; }
 }
 @media(max-width: 540px) {
+  #flow .flow-auto { flex-basis: 100%; justify-content: space-between; padding-inline: 0 }
+  #flow .pr-bar:has(.flow-auto) > .btn { flex: 1 1 auto }
+  #flow .pr-bar:has(.flow-auto) > .btn-accent { flex-basis: 100% }
   main.page > #reviews #flow :is(.pr-bar,.flow-filters),
   main.page > #reviews #pr-board #pr-filters { padding: 12px; }
   main.page > #reviews #flow .pr-tabs { gap: 6px; }

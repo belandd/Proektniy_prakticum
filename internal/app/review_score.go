@@ -242,7 +242,9 @@ func collectExperience(p *domain.Pull, files, dirs map[string][]touch, filter *g
 }
 
 func eligible(p *domain.Pull, key string) bool {
-	return key != "" && !strings.EqualFold(key, p.AuthorLogin) && !slices.Contains(p.ExcludedAuthors, key)
+	return key != "" && !strings.EqualFold(key, p.AuthorLogin) && !slices.ContainsFunc(p.ExcludedAuthors, func(alias string) bool {
+		return strings.EqualFold(key, alias)
+	})
 }
 
 // Индексируем одно ревью каждого участника на MR и каталог.

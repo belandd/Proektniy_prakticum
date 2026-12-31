@@ -93,16 +93,40 @@ async function run() {
     await viewport(1440,980);
     await goto("/", "!!document.querySelector('.cover')");
     await check("!document.querySelector('.topbar .tabs') && document.querySelector('.topbar .btn').pathname==='/login'", "guest home navigation");
-    for (const width of [1440,834,390]) {
-      await viewport(width,980);
+    const authGeometry = async () => value(`(async()=>{await document.fonts.ready;
+      const box = s => {const r=document.querySelector(s).getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+      const a=document.querySelector('.auth-art'),v=a.querySelector('video'),cs=getComputedStyle(a);
+      const tabs=[...document.querySelectorAll('.auth-switch a')];
+      return {art:box('.auth-art'),radius:cs.borderRadius,clip:cs.overflow,background:cs.backgroundImage,
+        form:box('.auth-box').slice(0,3),switch:box('.auth-switch'),tabWidths:tabs.map(t=>t.getBoundingClientRect().width),
+        tabsFit:tabs.every(t=>t.scrollWidth<=t.clientWidth+1),bodyHeight:innerHeight,viewport:document.documentElement.clientWidth,
+        theme:document.documentElement.dataset.theme,videoLoop:v.loop,videoHidden:v.hidden};
+    })()`);
+    const authSizes = [];
+    for (const [width,height,theme] of [[1440,980,"light"],[1440,720,"light"],[1200,780,"dark"],[834,980,"light"],[390,844,"light"],[320,700,"light"]]) {
+      await viewport(width,height);
+      await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:theme}]});
+      let ref;
       for (const route of ["/login","/register"]) {
-        await goto(route, "!!document.querySelector('.auth-switch')");
+        if (!ref) await goto(route, "!!document.querySelector('.auth-switch')");
+        else { await click('.auth-switch a:not([aria-current])'); await wait("location.pathname==='/register' && document.readyState==='complete'", "switch to register"); }
         await check("!document.querySelector('header,.topbar,.tabs,.menu-toggle') && document.querySelector('.auth-switch [aria-current]').pathname===location.pathname", "auth header/tab");
         await check("[...document.querySelectorAll('.auth-switch a')].map(a=>a.pathname).join(',')==='/login,/register'", "auth routes");
         await noPageOverflow(route + "@" + width);
-        await screenshot(route.slice(1)+"-"+width);
+        const g=await authGeometry(), near=(a,b)=>Math.abs(a-b)<.75;
+        assert.ok(g.tabsFit && near(g.tabWidths[0],g.tabWidths[1]),"equal non-clipped auth segments: "+JSON.stringify(g));
+        assert.equal(g.theme,theme);assert.equal(g.videoLoop,false,"one-way animation retained");
+        if(width>1150){assert.ok(near(g.art[0],16)&&near(g.art[1],16)&&near(g.art[3],height-32)&&g.radius==='24px'&&g.clip==='hidden',"inset rounded art: "+JSON.stringify(g));
+          if(theme==='dark')assert.ok(g.background.includes('auth-dark.svg')&&g.videoHidden,"dark art retained");}
+        else assert.equal(g.art[2],0,"hidden illustration on small screens");
+        if(ref)for(const k of ['art','form','switch','tabWidths'])assert.ok(g[k].every((x,i)=>near(x,ref[k][i])),"identical login/register geometry "+k+": "+JSON.stringify({ref,g}));
+        else ref=g;
+        authSizes.push({route,width,height,theme,art:g.art,form:g.form,switch:g.switch,segments:g.tabWidths});
+        await screenshot(route.slice(1)+"-"+width+"-"+height+"-"+theme);
       }
     }
+    console.log("PASS auth geometry "+JSON.stringify(authSizes));
+    await send("Emulation.setEmulatedMedia",{features:[]});
     await goto("/login", "!!document.querySelector('input[name=login]')");
     await value("document.querySelector('input[name=login]').value='graph-preview';document.querySelector('input[name=password]').value='preview-1234';document.querySelector('form').requestSubmit()");
     await wait("!!document.querySelector('.project-grid')", "sign-in redirect");
@@ -282,8 +306,33 @@ async function run() {
     await check("!document.getElementById('graphFilters').hidden && document.getElementById('pr-picker').hidden", "history filters");
     await click(".review-views button:nth-child(3)");
     await check("!document.getElementById('pr-board').hidden && document.querySelector('.graph').hidden", "queue view");
-    await wait("document.getElementById('flow').children.length>0","review workflow render");
+    const autoSwitch = '#flow [role="switch"]';
+    const switchState = on => `document.querySelector('${autoSwitch}')?.getAttribute('aria-checked')==='${on}'`;
+    await wait(switchState(false), "auto assignment off by default");
+    await check(`document.querySelectorAll('${autoSwitch}').length===1 && document.querySelector('${autoSwitch}').textContent.includes('Только в TeamPulse')`, "one local auto switch");
     await screenshot("graph-queue");
+    await click(autoSwitch);
+    await wait(switchState(true), "auto assignment enabled");
+    await check("document.querySelector('#flow .flow-list').textContent.includes('#30 ') && !document.querySelector('#flow .flow-list').textContent.includes('#40 ')", "missing file history stays in queue");
+    await goto("/projects", "!!document.querySelector('.project-grid')");
+    await goto(graphRoute + "#pulls", switchState(true));
+    await click("#flow .pr-tabs button:nth-child(2)");
+    await wait("document.querySelector('#flow .flow-list').textContent.includes('@eva')", "auto reviewer in active tab");
+    await check("document.querySelectorAll('#flow article').length===2 && document.querySelector('#flow .flow-list').textContent.includes('@Alex')", "manual choice retained");
+    for (const width of [1440,834,390,320]) {
+      await viewport(width,980);
+      await noPageOverflow("auto assignment@" + width);
+      await screenshot("auto-assignment-" + width);
+    }
+    await value("document.querySelector('#flow [role=switch]').focus()");
+    await send("Input.dispatchKeyEvent",{type:"keyDown",key:" ",code:"Space",windowsVirtualKeyCode:32});
+    await send("Input.dispatchKeyEvent",{type:"keyUp",key:" ",code:"Space",windowsVirtualKeyCode:32});
+    await wait(switchState(false), "disable auto assignment from the keyboard");
+    await viewport(1440,980);
+    await goto("/projects", "!!document.querySelector('.project-grid')");
+    await goto(graphRoute + "#pulls", switchState(false));
+    await check("document.querySelectorAll('#flow article').length===2 && document.querySelector('#flow .flow-list').textContent.includes('@eva')", "disable preserved assignments");
+    console.log("PASS auto assignment: one switch, persistent enable/disable, keyboard, local assignment, manual choice and no-match queue, four viewport sizes");
     await value("document.getElementById('pr-legacy').open=true");
     await wait("!!document.querySelector('#pr-list article')", "legacy queue populated");
     await select("#pr-filters select[name=queue]","");

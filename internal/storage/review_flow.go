@@ -44,17 +44,19 @@ func (s *Store) ReadFlow(ctx context.Context, id int64, dst any, lock bool) (int
 func (s *Store) ReleaseFlow(id, v int64) {
 	s.db.Exec("UPDATE review_flow SET lease_until=0 WHERE project_id=? AND version=?", id, v)
 }
-func (s *Store) SaveFlow(ctx context.Context, id, v int64, src any, entry *domain.Assignment) error {
-	return s.writeFlow(ctx, id, v, src, entry, 0)
+
+// SaveFlow сохраняет состояние и журнал всех назначений за проход одной транзакцией.
+func (s *Store) SaveFlow(ctx context.Context, id, v int64, src any, entries ...*domain.Assignment) error {
+	return s.writeFlow(ctx, id, v, src, 0, entries...)
 }
 
 // StageReview фиксирует подтверждение пользователя и задачу сверки до
 // внешней записи. В случае падения сервера повторяется только чтение GitHub.
 func (s *Store) StageReview(ctx context.Context, id, v int64, src any, iid int) error {
-	return s.writeFlow(ctx, id, v, src, nil, iid)
+	return s.writeFlow(ctx, id, v, src, iid)
 }
 
-func (s *Store) writeFlow(ctx context.Context, id, v int64, src any, entry *domain.Assignment, check int) error {
+func (s *Store) writeFlow(ctx context.Context, id, v int64, src any, check int, entries ...*domain.Assignment) error {
 	b, e := json.Marshal(src)
 	if e != nil {
 		return e
@@ -73,14 +75,19 @@ func (s *Store) writeFlow(ctx context.Context, id, v int64, src any, entry *doma
 				return e
 			}
 		}
-		if entry != nil {
+		for _, entry := range entries {
+			if entry == nil {
+				continue
+			}
 			data, e := json.Marshal(entry)
 			if e != nil {
 				return e
 			}
-			_, e = t.ExecContext(ctx, "INSERT INTO pull_assignments(project_id,iid,entry) VALUES(?,?,?)", id, entry.IID, string(data))
+			if _, e = t.ExecContext(ctx, "INSERT INTO pull_assignments(project_id,iid,entry) VALUES(?,?,?)", id, entry.IID, string(data)); e != nil {
+				return e
+			}
 		}
-		return e
+		return nil
 	})
 }
 func (s *Store) Hook(ctx context.Context, id int64, delivery string, iid int) error {

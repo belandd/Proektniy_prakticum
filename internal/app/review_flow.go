@@ -38,7 +38,9 @@ func (x *Cycle) active() bool { return x.Result == "" }
 func (x *Cycle) done() bool   { return isReview(x.Result) }
 
 type flowState struct {
-	ProjectBot      *projectBot `json:",omitempty"`
+	AutoAssign      bool              `json:",omitempty"`
+	AutoRetry       map[int]time.Time `json:",omitempty"`
+	ProjectBot      *projectBot       `json:",omitempty"`
 	client          botClient
 	Hidden          map[int]time.Time `json:",omitempty"`
 	missingTimeline map[int]bool      // Derived from the current GitHub snapshot, never persisted.
@@ -96,6 +98,7 @@ func (s *flowState) extend(x *Cycle, who string, now, expected time.Time) error 
 }
 
 type FlowRow struct {
+	localPlan                                bool
 	HiddenAt                                 *time.Time `json:",omitempty"`
 	current                                  map[string]*Cycle
 	Teams                                    []string
@@ -116,6 +119,7 @@ type FlowRow struct {
 	assigned                                 []string
 }
 type flowBoard struct {
+	AutoAssign                      bool
 	messages                        map[string]string
 	PlannedDue                      time.Time
 	Webhook                         bool
@@ -233,6 +237,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 	pulls, audit, cfg, m := snapshot.pulls, snapshot.audit, snapshot.cfg, snapshot.meta
 	github := p.Provider != domain.ProviderT1Code && provider.NewGitHub(p.RepoURL, "") != nil
 	f := &flowBoard{messages: p.ReviewMessages, snapshot: snapshot, Name: p.Name, Repo: p.RepoURL, Updated: m.Updated, RetryAt: m.RetryAt, Warning: m.Warning, GitHub: github, Publish: p.HasToken, Bot: s.bot().ready(), Policy: s.Policy, People: map[string]*Workload{}, Counts: map[string]int{}, state: s, meta: m, now: now, halfLife: cfg.HalfLife, github: github, byID: map[int]*FlowRow{}}
+	f.AutoAssign = s.AutoAssign
 	if github && m.AccessError != "" {
 		f.Warning += " · Участники GitHub. " + m.AccessError
 	}
@@ -286,8 +291,15 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 		add(k, k)
 	}
 	last := map[int]domain.Assignment{}
+	localPlan := map[int]bool{}
 	for _, v := range audit {
-		if v.Mode != "failed" && !(github && v.Mode == "local") {
+		if v.Mode == "failed" {
+			continue
+		}
+		// Локальный план на графе GitHub не открывает цикл, но выбор
+		// пользователя нельзя заменять автоматической публикацией.
+		localPlan[v.IID] = v.Mode == "local" && len(v.After) > 0
+		if !github || v.Mode != "local" {
 			last[v.IID] = v
 		}
 	}
@@ -297,6 +309,7 @@ func (a *App) loadBoard(ctx context.Context, p domain.Project, s *flowState, now
 			s.missingTimeline[pr.IID] = true
 		}
 		r := &FlowRow{Teams: pr.RemoteTeams, NeedsSync: !pr.EventsOK || !pr.FilesOK || pr.MissingCommits, IID: pr.IID, Title: pr.Title, URL: pr.URL, Author: pr.AuthorLogin, Created: pr.CreatedAt, State: pr.State, Size: s.Policy.size(pr), pr: pr, assigned: pr.Remote, expectedRemote: pr.Remote}
+		r.localPlan = github && localPlan[pr.IID]
 		if v, ok := last[r.IID]; ok && (v.Mode == "local" || v.At.After(pr.Fetched)) {
 			r.assigned = v.After
 			r.lastChange = v.At

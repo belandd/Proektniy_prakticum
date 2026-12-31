@@ -12,10 +12,10 @@ import (
 	"teampulse/internal/domain"
 )
 
-// Start from both versions that can have real PR data. Installing the
+// Start from versions with real PR data. Installing the
 // review scheduler must not discard the old cache, audit, jobs or deliveries.
 func TestReviewFlowMigration(t *testing.T) {
-	for _, version := range []int{13, 14} {
+	for _, version := range []int{13, 14, 16} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			ctx := t.Context()
 			path := filepath.Join(t.TempDir(), "reviews.db")
@@ -47,7 +47,7 @@ func TestReviewFlowMigration(t *testing.T) {
 			exec(`INSERT INTO pull_cache VALUES(7,4,33,'{"iid":4,"title":"old PR"}')`)
 			exec(`INSERT INTO pull_settings(project_id,cache) VALUES(7,'{"GitHub":true}')`)
 			exec(`INSERT INTO pull_assignments(project_id,iid,entry) VALUES(7,4,'{"IID":4,"Actor":"original","After":["alex"]}')`)
-			if version == 14 {
+			if version >= 14 {
 				exec(`INSERT INTO review_flow(project_id,version,payload) VALUES(7,9,'{"Jobs":[{"Kind":"assign"}]}')`)
 				exec(`INSERT INTO review_hooks(project_id,delivery,iid,received) VALUES(7,'test',4,1)`)
 				exec("INSERT INTO review_bot VALUES(1,893)")
@@ -68,10 +68,13 @@ func TestReviewFlowMigration(t *testing.T) {
 			if err != nil || !due || gen == 0 {
 				t.Fatal(due, gen, err)
 			}
-			if version == 14 {
-				var state struct{ Jobs []struct{ Kind string } }
+			if version >= 14 {
+				var state struct {
+					AutoAssign bool
+					Jobs       []struct{ Kind string }
+				}
 				v, err := s.ReadFlow(ctx, 7, &state, false)
-				if err != nil || v != 9 || len(state.Jobs) != 1 || state.Jobs[0].Kind != "assign" {
+				if err != nil || state.AutoAssign || v != 9 || len(state.Jobs) != 1 || state.Jobs[0].Kind != "assign" {
 					t.Fatal("state", err)
 				}
 				if cursor, err := s.BotCursor(ctx); err != nil || cursor != 893 {

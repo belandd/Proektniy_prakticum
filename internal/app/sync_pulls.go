@@ -198,7 +198,7 @@ func (a *App) RefreshOnePull(ctx context.Context, id int64, iid int) error {
 	if err != nil {
 		return err
 	}
-	if meta.IndexedSHA == p.LastSyncedSHA && sameReviewFiles(cached, updated) {
+	if meta.IndexedSHA == p.LastSyncedSHA && sameReviewFiles(cached, updated) && cached.IndexVersion == reviewIndexVersion {
 		updated.IndexVersion = cached.IndexVersion
 		updated.Stack, updated.History, updated.DirectoryHistory = cached.Stack, cached.History, cached.DirectoryHistory
 		updated.Changes = cached.Changes
@@ -213,7 +213,7 @@ func quotaWait(at time.Time) error {
 }
 
 func sameReviewFiles(old, fresh *domain.Pull) bool {
-	if old == nil || old.IndexVersion != reviewIndexVersion || !old.FilesOK || !fresh.FilesOK ||
+	if old == nil || fresh == nil || !old.FilesOK || !fresh.FilesOK || fresh.MissingCommits ||
 		old.HeadSHA != fresh.HeadSHA || old.Target != fresh.Target ||
 		!slices.Equal(old.CommitsSHA, fresh.CommitsSHA) {
 		return false

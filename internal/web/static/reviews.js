@@ -192,7 +192,7 @@
     try {
       res = await api(data);
     } catch (e) {
-      if (["assign", "cancel"].includes(data.Action)) {
+      if (["assign", "cancel", "auto_assign"].includes(data.Action)) {
         modal.close();
         await load();
       }
@@ -227,6 +227,8 @@
     try {
       const b = await api({ ...q, View: "list" });
       if (id !== seq) return;
+      if (board && b.AutoAssign && board.Counts.active !== b.Counts.active)
+        root.dispatchEvent(new Event("reviewassignments"));
       board = b;
       admin = b.Role === "admin";
       dev = b.Role === "developer";
@@ -281,6 +283,27 @@
     a.title = name || login;
     a.setAttribute("aria-hidden", "true");
   }
+  function autoAssignSwitch(b) {
+    const toggle = button(
+      head,
+      null,
+      async () => {
+        try {
+          await mutate({ Action: "auto_assign", Enabled: !b.AutoAssign });
+        } finally {
+          head.querySelector(".flow-auto")?.focus({ preventScroll: true });
+        }
+      },
+      "flow-auto",
+    );
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-checked", String(b.AutoAssign));
+    toggle.title =
+      "Сначала старые PR. Учитываются опыт работы с файлами и нагрузка разработчиков. При выключении назначения сохранятся.";
+    const label = el(toggle, "span", "Автоназначение");
+    small(label, b.GitHub ? "Запросы в GitHub" : "Только в TeamPulse");
+    el(toggle, "span", null, "flow-track");
+  }
   function render() {
     const b = board;
     for (const block of [head, nav, notice, filters, list])
@@ -293,6 +316,7 @@
     if (b.GitHub) anchor(summary, repo, b.Repo);
     else el(summary, "strong", repo || b.Name || "Code Review");
     small(summary, "Синхронизация · " + date(b.Updated));
+    if (admin) autoAssignSwitch(b);
     button(head, dev ? "Моя статистика" : "Разработчики", people);
     if (admin) {
       button(head, "Настройки", settings);
@@ -324,6 +348,10 @@
       if (Date.parse(b.RetryAt) > Date.now())
         messages.push("Лимит GitHub API до " + date(b.RetryAt));
       if (b.Warning) messages.push(b.Warning);
+      if (admin && b.AutoAssign && !Object.values(b.People).some((w) => w.Saved))
+        messages.push(
+          "Для автоназначения сохраните профили участников в разделе «Разработчики»",
+        );
       if (b.GitHub && !b.Publish && !b.Warning)
         messages.push(
           "Для назначения требуется токен GitHub в настройках проекта",
@@ -1910,15 +1938,21 @@
       small(log, date(e.At) + " · " + e.Actor + " · " + e.Text);
   }
   load();
+  let lastRefresh = Date.now();
   setInterval(() => {
     if (
+      (board?.AutoAssign || Date.now() - lastRefresh >= 60000) &&
       !document.hidden &&
       !modal.open &&
       !picker &&
       !root.closest("[hidden]") &&
       !editing &&
+      !list.hasAttribute("aria-busy") &&
+      !head.querySelector(".flow-auto:disabled") &&
       !filters.contains(document.activeElement)
-    )
+    ) {
+      lastRefresh = Date.now();
       load();
-  }, 60000);
+    }
+  }, 15000);
 })();

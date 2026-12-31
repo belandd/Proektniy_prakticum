@@ -430,6 +430,7 @@
     }
   };
   $('days').onchange=()=>request();
+  document.getElementById('flow').addEventListener('reviewassignments',()=>request());
   $('config').disabled=true;
   if (location.hash === '#pulls') show(pullTab);
   request().then(() => { if (initial) openGraph(); });

@@ -75,8 +75,13 @@ func TestGraphDesignBrowser(t *testing.T) {
 		"Writer": {Files: 2, Commits: 20, Days: 7, Lines: 100, Last: at},
 	}
 	recent := pull(30, "New PR without file history", "Newcomer", "opened", time.Hour)
+	auto := pull(40, "Проверка валидации формы", "writer", "opened", 2*time.Hour)
+	auto.History = map[string]*domain.Experience{"eva": {Files: 1, Last: at}}
 	meta := domain.PullCache{Updated: now}
-	if err := e.app.Store.SavePulls(ctx, p.ID, []*domain.Pull{older, active, recent}, meta); err != nil {
+	if err := e.app.Store.SavePulls(ctx, p.ID, []*domain.Pull{older, active, recent, auto}, meta); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.app.ReviewFlow(ctx, p, u.Login, true, app.FlowRequest{Action: "member", Member: app.Profile{Login: "eva", Name: "Ева"}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.app.Store.SavePulls(ctx, empty.ID, []*domain.Pull{older}, meta); err != nil {
@@ -95,13 +100,22 @@ func TestGraphDesignBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checked := 0
 	for _, row := range saved.Rows {
 		if row.IID == 20 {
 			if row.Mode != "local" || len(row.Assigned) != 1 || row.Assigned[0] != "Alex" {
 				t.Fatalf("browser assignment not saved locally: mode=%q assigned=%v", row.Mode, row.Assigned)
 			}
-			return
+			checked++
+		}
+		if row.IID == 40 {
+			if row.Mode != "local" || len(row.Assigned) != 1 || row.Assigned[0] != "eva" || len(row.Audit) != 1 || row.Audit[0].Actor != "TeamPulse" {
+				t.Fatalf("auto assignment not saved locally: mode=%q assigned=%v audit=%v", row.Mode, row.Assigned, row.Audit)
+			}
+			checked++
 		}
 	}
-	t.Fatal("target PR disappeared")
+	if checked != 2 {
+		t.Fatal("target PR disappeared")
+	}
 }
