@@ -1,3 +1,7 @@
+{{define "pageHead"}}
+<link rel="stylesheet" href="{{asset "settings-parity.css"}}">
+<script defer src="{{asset "settings-parity.js"}}"></script>
+{{end}}
 {{define "content"}}
 {{$p := .Project}}
 <section class="hero">
@@ -76,32 +80,51 @@
   </div>
 </section>
 <section class="split" id="colors">
-  <div class="split-side">
+  <header class="settings-section-heading">
     <h2 class="display-s">Цвета статусов</h2>
-    <p class="note">Метка определяется по названию столбца и состоянию карточки. Её можно выбрать в настройках столбца. Принятые задачи всегда отмечены как готовые.</p>
-    <p class="note">Предпросмотр доски</p>
-    {{range $i,$c := .Colors}}<div class="factor"><span class="task-mark" data-status="{{.Key}}">ORB-24{{sum $i 1}}</span>{{.Title}}</div>{{end}}
-  </div>
-  <form class="preferences" method="post" action="/projects/{{$p.ID}}/settings/preferences">
+    <p class="note">Настройте цвет меток на доске проекта. Изменения видны в предпросмотре.</p>
+    <details class="status-help"><summary>Как определяется метка?</summary><p class="note">Метка определяется по названию столбца и состоянию карточки. Её можно выбрать в настройках столбца. Принятые задачи всегда отмечены как готовые.</p></details>
+  </header>
+  <form class="preferences status-card" method="post" action="/projects/{{$p.ID}}/settings/preferences">
+    <h3>Метки доски</h3>
+    <p class="note">Выберите цвет для каждого статуса.</p>
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="group" value="colors">
     {{range .Colors}}
     {{$color := or (index $p.BoardColors .Key) .Default}}
-    <div class="color-row">
-      <label for="hex-{{.Key}}">{{.Title}}</label>
+    <div class="color-row" data-status-key="{{.Key}}">
+      <label id="status-name-{{.Key}}" for="hex-{{.Key}}"><i class="status-dot" aria-hidden="true"></i>{{.Title}}</label>
       <input id="hex-{{.Key}}" name="{{.Key}}" value="{{$color}}" data-default="{{.Default}}" pattern="#[a-fA-F0-9]{6}" maxlength="7" required>
       <input type="color" aria-label="Выбрать цвет · {{.Title}}" value="{{$color}}" list="palette">
+      <button hidden type="button" class="status-trigger" aria-label="Выбрать цвет · {{.Title}}" aria-expanded="false"><i aria-hidden="true"></i><span>{{$color}}</span><b aria-hidden="true">⌄</b></button>
     </div>
     {{end}}
     <datalist id="palette">{{range .Colors}}<option value="{{.Default}}">{{end}}<option value="#975be4"><option value="#ef5862"></datalist>
-    <div><button class="btn btn-accent">Сохранить</button> <button type="button" class="btn btn-outline" data-reset>Сбросить</button></div>
+    <div class="status-actions"><button class="btn btn-accent">Сохранить</button> <button type="button" class="btn btn-outline" data-reset>Сбросить</button></div>
   </form>
+  <aside class="status-card status-board-preview">
+    <h3>Предпросмотр доски</h3>
+    <p class="note">Пример отображения цветных меток.</p>
+    <div class="status-board-cells">{{range $i,$c := .Colors}}
+      <div class="status-mini" data-status-key="{{.Key}}"><span><i class="status-dot" aria-hidden="true"></i>{{.Title}}</span><b>ORB-24{{sum $i 1}}</b></div>
+    {{end}}</div>
+  </aside>
+  <template id="status-picker-template">
+    <div class="status-editor" role="group">
+      <strong>Выбрать цвет</strong>
+      <div class="status-spectrum" aria-hidden="true"><i></i></div>
+      <input type="range" class="status-hue" aria-label="Оттенок" min="0" max="359" step="1">
+      <label class="status-hex">HEX <input type="text" aria-label="Код цвета HEX" maxlength="7" spellcheck="false" autocomplete="off"></label>
+      <span class="status-editor-caption">Готовые цвета</span>
+      <div class="status-swatches" role="group" aria-label="Готовые цвета"></div>
+      <div class="status-actions"><button type="button" class="btn btn-accent" data-apply-color>Готово</button><button type="button" class="status-cancel">Отмена</button></div>
+    </div>
+  </template>
 </section>
 <section class="split" id="messages">
-  <div class="split-side">
+  <header class="settings-section-heading">
     <h2 class="display-s">Шаблон исходящего сообщения</h2>
     <p class="note">Telegram · Предпросмотр на примере PR. Кнопки ревью добавятся автоматически. Пустое поле возвращает стандартный текст.</p>
-    <div class="message-preview"><b>TeamPulse Bot</b><output aria-live="polite"></output></div>
-  </div>
+  </header>
   <form class="preferences" method="post" action="/projects/{{$p.ID}}/settings/preferences">
     <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="group" value="messages">
     <label class="field">Тип уведомления<select>{{range .Notifications}}<option value="{{.Key}}">{{.Title}}</option>{{end}}</select></label>
@@ -109,6 +132,7 @@
     <div>Вставить переменную<div class="quick">{{range .Variables}}<button type="button" data-variable="{{.}}">{{printf "{{%s}}" .}}</button>{{end}}</div></div>
     <div><button class="btn btn-accent">Сохранить шаблоны</button> <button type="button" class="btn btn-outline" data-reset>Сбросить</button></div>
   </form>
+  <aside class="settings-preview"><h3>Предпросмотр · пример</h3><div class="message-preview"><b>TeamPulse Bot</b><output aria-live="polite"></output><span class="example-pr" aria-label="Пример кнопки в Telegram: Открыть PR">Открыть PR ↗</span></div><p class="note">Это пример, сообщение не отправляется. Кнопки ревью добавляет бот.</p></aside>
 </section>
 
 

@@ -2,7 +2,8 @@
  * deployed workspace (four rounded KPI cards, neutral page, original spacing).
  * Scope these rules to the dashboard tabs; leave global navigation and team/
  * individual author views untouched. */
-body:has(.page .dashboard-metrics) { background: var(--bg); }
+/* Match the approved canvas of the other project pages in both themes. */
+body:has(.page .dashboard-metrics) { background: var(--canvas); }
 main.page:has(.dashboard-metrics) { max-width: 1280px; }
 :root:not([data-theme=dark]) main.page:has(.dashboard-metrics) {
   --ink: #2a2a2d;
@@ -28,6 +29,10 @@ main.page .dashboard-metrics > .metricbox {
   color: var(--ink);
   font-size: 16px;
   line-height: 1.5;
+}
+/* Neutral KPI cards stay white against the light-gray page canvas. */
+:root:not([data-theme=dark]) main.page .dashboard-metrics > .metricbox:not(:first-child) {
+  background: #fff;
 }
 main.page .dashboard-metrics > .metricbox:first-child {
   background: var(--accent);

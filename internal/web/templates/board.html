@@ -22,7 +22,7 @@
     <div class="crumbs"><a href="{{.DashboardURL}}">{{.Project.Name}}</a></div>
     <h1 class="display-xl">Доска задач</h1>
   </div>
-  <details class="board-create" {{if not .Board.Columns}}open{{end}}>
+  <details class="board-create" data-board-overlay="popover" data-context="{{.Project.Name}} · Доска" {{if not .Board.Columns}}open{{end}}>
     <summary class="btn btn-accent"><span aria-hidden="true">+</span> Добавить столбец</summary>
     <form method="post" action="{{.BoardURL}}" class="board-form">
       {{template "boardTokens" .}}
@@ -34,7 +34,7 @@
 </section>
 
 {{if and .Available .Board.Columns}}
-<details class="block">
+<details class="block board-issue-link" data-board-overlay="drawer" data-context="{{.Project.Name}} · Доска">
   <summary>Связать задачу из Т1 Код</summary>
   <form method="post" action="{{.BoardURL}}" class="board-form">
     {{template "boardTokens" .}}
@@ -71,7 +71,7 @@
         <h2 id="column-title-{{.ID}}">{{.Title}}</h2>
         <span class="board-count mono" title="Карточек">{{len .Cards}}</span>
       </div>
-        <details class="board-column-menu">
+        <details class="board-column-menu" data-board-overlay="popover" data-context="Карточек в столбце: {{len .Cards}}">
           <summary title="Настроить столбец" aria-label="Настроить столбец «{{.Title}}»">⋯</summary>
           <form method="post" action="{{$.BoardURL}}" class="board-form">
             {{template "boardTokens" $}}
@@ -100,7 +100,7 @@
           <button type="button" class="board-grip" aria-label="Переместить «{{.Title}}»" title="Перетащить карточку">
             <svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="3" r="1.3"/><circle cx="11" cy="3" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="13" r="1.3"/><circle cx="11" cy="13" r="1.3"/></svg>
           </button>
-          <details class="board-card-editor" {{if eq .ID $.OpenCardID}}open{{end}}>
+          <details class="board-card-editor" data-board-overlay="drawer" data-context="Карточка #{{.ID}} · {{if .Closed}}Приёмка завершена{{else if .StartedAt}}В работе{{else}}Ещё не начата{{end}}" {{if eq .ID $.OpenCardID}}open{{end}}>
             <summary>
               <span class="task-mark" data-status="{{cardStatus . $column}}">#{{.ID}}</span>
               <span class="board-card-title">{{.Title}}</span>
@@ -132,6 +132,7 @@
               {{if .IssueIID}}<p class="hint">TeamPulse начисляет баллы один раз при закрытии задачи в Т1 Код.</p>
               {{else}}<label class="field">Цена в баллах<input type="number" name="points" min="0" max="{{$.MaxPoints}}" step="1" value="{{.Points}}" required></label>{{end}}
               {{end}}
+              {{if and (not .Closed) (not .StartedAt)}}<h3 class="board-editor-section">Положение и приёмка</h3>{{end}}
               <label class="field">Столбец
                 <select name="column">
                   {{range $.Board.Columns}}<option value="{{.ID}}" {{if eq .ID $column.ID}}selected{{end}}>{{.Title}}</option>{{end}}
@@ -164,7 +165,7 @@
         <p class="board-empty">Пока нет карточек</p>
         {{end}}
       </div>
-      <details class="board-add-card">
+      <details class="board-add-card" data-board-overlay="drawer" data-context="Доска · {{.Title}}">
         <summary class="btn btn-white"><span aria-hidden="true">+</span> Добавить карточку</summary>
         <form method="post" action="{{$.BoardURL}}" class="board-form">
           {{template "boardTokens" $}}

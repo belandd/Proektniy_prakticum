@@ -499,6 +499,38 @@ html:has(> body > main.bare > .auth) { scrollbar-gutter: stable; }
   .auth-form .field input { font-size: 16px; }
   .auth-foot { font-size: 15px; }
 }
+/* Match the earlier desktop authorization form's visual size without changing
+   the illustration, its motion, the shared layout, or the mobile form. */
+@media (min-width: 1151px) {
+  .auth-box { max-width: 550px; gap: 30px; }
+  .auth-form { gap: 30px; }
+  .auth-switch { width: min(100%, 355px); }
+  .auth-switch a { padding: 12px clamp(15px, 2vw, 27px); font-size: 20px; }
+  .auth-head { gap: 15px; }
+  .auth-head .display-l { font-size: min(70px, 11.5cqi); }
+  .auth-head .lead { font-size: 22px; }
+  .auth .field { gap: 10px; font-size: 20px; }
+  .auth .field input { height: 70px; padding-inline: 20px; font-size: 22px; }
+  .auth .field .hint { font-size: 17px; }
+  .auth .btn-wide { height: 75px; font-size: 22px; }
+  .auth-foot { font-size: 20px; }
+}
+@media (min-width: 1151px) and (max-height: 1050px) {
+  .auth-box, .auth-form { gap: 20px; }
+  .auth-head { gap: 8px; }
+  .auth .field { gap: 6px; }
+}
+@media (min-width: 1151px) and (max-height: 840px) {
+  .auth-box, .auth-form { gap: 12px; }
+  .auth-switch a { padding-block: 10px; font-size: 16px; }
+  .auth-head .display-l { font-size: min(56px, 11.5cqi, 8svh); }
+  .auth-head .lead { font-size: 18px; }
+  .auth .field { font-size: 16px; }
+  .auth .field input { height: 56px; padding-inline: 16px; font-size: 18px; }
+  .auth .field .hint { font-size: 14px; }
+  .auth .btn-wide { height: 60px; font-size: 18px; }
+  .auth-foot { font-size: 16px; }
+}
 @media (prefers-reduced-motion: reduce) { .status.running svg { animation: none; } }
 
 /* Адаптивность. Мобильная версия (≤ 760 px) повторяет макеты «· мобайл» из «TeamPulse в стиле Т1». */

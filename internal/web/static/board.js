@@ -1,9 +1,9 @@
 (function () {
   "use strict";
-  // Large forms open as dialogs on phones; desktop details and no-JS forms
-  // remain intact. The same form continues to submit its CSRF and action.
+  // Enhance the original details and forms in place: native validation,
+  // submits (including no-JS), revision tokens and card ordering stay intact.
   const mobile = window.matchMedia("(max-width: 760px)");
-  const dialogs = [...document.querySelectorAll(".board-create, .board-column-menu, .board-add-card, .board-card-editor")];
+  const dialogs = [...document.querySelectorAll("details[data-board-overlay]")];
   if (dialogs.length) {
     const scrim = document.createElement("button");
     scrim.type = "button";
@@ -13,7 +13,23 @@
     scrim.hidden = true;
     document.body.append(scrim);
 
+    // A rejected card edit already has a server-rendered error and an open
+    // editor. Keep that same message visible in the overlay, never duplicate it.
+    const errorOwner = dialogs.find(d => d.open && d.classList.contains("board-card-editor"));
+    const error = errorOwner && document.querySelector(".page .alert.err[role=alert]");
+    const marker = error && document.createComment("board form message");
+    if (error) error.before(marker);
     let active;
+    function positionMenu() {
+      if (!active || active.dataset.boardOverlay !== "popover" || mobile.matches) return;
+      const form = active.querySelector(".board-form");
+      const rect = active.querySelector("summary").getBoundingClientRect();
+      const gutter = 12, gap = 8;
+      const left = Math.min(innerWidth - form.offsetWidth - gutter, Math.max(gutter, rect.right - form.offsetWidth));
+      const top = Math.min(Math.max(gutter, innerHeight - form.offsetHeight - gutter), Math.max(gutter, rect.bottom + gap));
+      form.style.setProperty("--board-pop-left", left + "px");
+      form.style.setProperty("--board-pop-top", top + "px");
+    }
     function hideModal(restoreFocus) {
       if (!active) return;
       const dialog = active;
@@ -23,9 +39,10 @@
       modal.removeAttribute("role");
       modal.removeAttribute("aria-modal");
       modal.removeAttribute("aria-labelledby");
+      if (error && modal.contains(error)) marker.after(error);
       document.body.classList.remove("board-dialog-open");
       scrim.hidden = true;
-      if (restoreFocus) dialog.querySelector("summary").focus();
+      if (restoreFocus) dialog.querySelector("summary").focus({preventScroll: true});
     }
     function openModal(dialog) {
       if (active === dialog) return;
@@ -38,8 +55,12 @@
       modal.setAttribute("aria-modal", "true");
       modal.setAttribute("aria-labelledby", modal.querySelector(".board-dialog-head h2").id);
       document.body.classList.add("board-dialog-open");
+      scrim.dataset.kind = dialog.dataset.boardOverlay;
       scrim.hidden = false;
-      modal.querySelector(".board-dialog-head button").focus();
+      if (error && dialog === errorOwner) modal.querySelector(".board-dialog-head").after(error);
+      positionMenu();
+      modal.scrollTop = 0;
+      modal.querySelector(".board-dialog-head button").focus({preventScroll: true});
     }
     function closeModal() {
       if (!active) return;
@@ -51,6 +72,9 @@
       if (!modal) return;
       const head = document.createElement("div");
       head.className = "board-dialog-head";
+      const kind = document.createElement("span");
+      kind.className = "board-dialog-kind";
+      kind.textContent = dialog.dataset.boardOverlay === "popover" ? "Раскрывающийся список" : "Боковая панель";
       const title = document.createElement("h2");
       title.id = "board-dialog-title-" + i;
       title.textContent = dialog.classList.contains("board-column-menu")
@@ -58,29 +82,39 @@
         : dialog.classList.contains("board-card-editor")
           ? dialog.querySelector(".board-card-title").textContent
           : dialog.querySelector("summary").textContent.replace(/^\s*\+\s*/, "").trim();
+      const context = document.createElement("p");
+      context.className = "board-dialog-context";
+      context.textContent = dialog.dataset.context;
       const close = document.createElement("button");
       close.type = "button";
       close.setAttribute("aria-label", "Закрыть диалог");
       close.textContent = "×";
       close.addEventListener("click", closeModal);
-      head.append(title, close);
+      head.append(kind, close, title, context);
       modal.prepend(head);
+      const meta = dialog.querySelector("summary .board-card-meta");
+      if (meta && meta.querySelector(".board-card-status")) head.after(meta.cloneNode(true));
+      const submit = modal.querySelector("button[value=card-add], button[value=column-add], button[value=issue-link]");
+      if (submit) {
+        const actions = document.createElement("div");
+        actions.className = "row-actions";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "btn btn-outline";
+        cancel.textContent = dialog.classList.contains("board-create") ? "Закрыть" : "Отмена";
+        cancel.addEventListener("click", closeModal);
+        submit.before(actions);
+        actions.append(submit, cancel);
+      }
       dialog.addEventListener("toggle", () => {
-        if (mobile.matches && dialog.open) openModal(dialog);
+        if (dialog.open) openModal(dialog);
         else if (active === dialog) hideModal(true);
       });
     });
     scrim.addEventListener("click", closeModal);
-    function syncModal() {
-      if (!mobile.matches) hideModal(false);
-      else {
-        const opened = dialogs.find(d => d.open && d.querySelector(".board-form"));
-        if (opened) openModal(opened);
-      }
-    }
-    if (mobile.addEventListener) mobile.addEventListener("change", syncModal);
-    else mobile.addListener?.(syncModal);
-    syncModal();
+    window.addEventListener("resize", positionMenu);
+    const opened = dialogs.find(d => d.open);
+    if (opened) openModal(opened);
     document.addEventListener("keydown", event => {
       if (!active) return;
       if (event.key === "Escape") {

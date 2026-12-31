@@ -34,8 +34,9 @@
   <article class="project-card" data-tags="{{if eq .Platform "GitHub"}}github{{else if eq .Provider "t1code"}}t1code{{else}}git{{end}}{{if not .SourceLocked}} never{{end}}">
     <a class="project-link" href="{{printf "/projects/%d%s" .ID $.Destination}}">
       <span class="project-platform">{{.Platform}}</span>
-      <h2>{{.Name}}</h2>
-      <p title="{{.RepoURL}}">{{.Repository}}<br>{{if .Branch}}{{.Branch}}{{else}}Основная ветка{{end}}</p>
+      <span class="project-open-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></span>
+      <h2 title="{{.Name}}">{{.Name}}</h2>
+      <p title="{{.RepoURL}}"><span class="project-repository" title="{{.Repository}}">{{.Repository}}</span><span class="project-branch" title="{{if .Branch}}{{.Branch}}{{else}}Основная ветка{{end}}">{{if .Branch}}{{.Branch}}{{else}}Основная ветка{{end}}</span></p>
       {{if .Weeks}}
       <svg class="project-rhythm" viewBox="0 0 330 180" role="img" aria-label="Коммиты по неделям за последние 14 недель">
         {{range .Weeks}}

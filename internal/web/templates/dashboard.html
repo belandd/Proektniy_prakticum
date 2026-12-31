@@ -1,4 +1,4 @@
-{{define "pageHead"}}<link rel="stylesheet" href="{{asset "dashboard.css"}}"><script defer src="{{asset "tables.js"}}"></script>{{end}}
+{{define "pageHead"}}<link rel="stylesheet" href="{{asset "dashboard.css"}}">{{if and (eq .Tab "team") (not .AuthorView)}}<link rel="stylesheet" href="{{asset "team-focus.css"}}">{{end}}<script defer src="{{asset "tables.js"}}"></script>{{end}}
 {{define "content"}}
 {{$p := .Project}}{{$d := .Data}}{{$s := .Data.Snapshot.Summary}}
 {{$action := printf "/projects/%d" $p.ID}}{{if .AuthorView}}{{$action = printf "/projects/%d/authors/%d" $p.ID .AuthorID}}{{end}}{{if .Shared}}{{$action = "/shared/contribution"}}{{end}}

@@ -1,13 +1,21 @@
 (() => {
   const root = document.documentElement;
+  function setReportTheme(theme) {
+    // Reports disallow scripts, so they cannot read the app's localStorage.
+    const explicit = theme === "dark" || theme === "light";
+    document.cookie = "tp-report-theme=" + (explicit ? theme : "") + "; Path=/reports/; SameSite=Lax; Max-Age=" + (explicit ? 31536000 : 0) + (location.protocol === "https:" ? "; Secure" : "");
+  }
   try {
-    root.dataset.theme = localStorage.getItem("tp-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    const savedTheme = localStorage.getItem("tp-theme");
+    root.dataset.theme = savedTheme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    try { setReportTheme(savedTheme); } catch {}
   } catch { root.dataset.theme = "light"; }
 
   document.addEventListener("DOMContentLoaded", () => {
     document.querySelector(".theme")?.addEventListener("click", () => {
       root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
       try { localStorage.setItem("tp-theme", root.dataset.theme); } catch {}
+      try { setReportTheme(root.dataset.theme); } catch {}
       const css = getComputedStyle(root);
       const token = name => css.getPropertyValue("--" + name).trim();
       for (const chart of Object.values(window.Chart?.instances || {})) {
@@ -152,7 +160,7 @@
       field.setCustomValidity(/\{\{|\}\}/.test(rest) ? "Проверьте переменные сообщения" : "");
       panel.querySelector("output").textContent = pattern
         ? pattern.replace(/\{\{(\w+)\}\}/g, (tag, key) => Object.hasOwn(sample, key) ? sample[key] : tag)
-        : select.selectedOptions[0].textContent + "\nСтандартное сообщение TeamPulse";
+        : select.selectedOptions[0].textContent + "\n#" + sample.pr_number + " — " + sample.pr_title + "\n" + sample.project + " · @" + sample.author;
     }
     function choose() {
       for (const input of panel.querySelectorAll("textarea")) {

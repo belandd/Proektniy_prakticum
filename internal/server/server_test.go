@@ -672,8 +672,13 @@ func TestSharedContribution(t *testing.T) {
 		t.Fatal("ссылка разрешила запись")
 	}
 	for _, bad := range []string{"", token + "bad", e.app.Box.NewSession(fmt.Sprintf("contribution:%d:%d", p.ID, aid), time.Hour), e.app.Box.NewSession(fmt.Sprintf("contribution-v2:%d:%d", p.ID, aid), -time.Minute), e.app.Box.NewSession(fmt.Sprint(u.ID), time.Hour)} {
-		if resp, _ := guest.get("/shared/contribution?token=" + url.QueryEscape(bad)); resp.StatusCode != 404 {
+		resp, unavailable := guest.get("/shared/contribution?token=" + url.QueryEscape(bad))
+		if resp.StatusCode != 404 {
 			t.Fatalf("неверная ссылка принята: %d", resp.StatusCode)
+		}
+		if !strings.Contains(unavailable, "Попросите владельца проекта прислать новую") ||
+			!strings.Contains(unavailable, "← На главную") || strings.Contains(unavailable, "Private colleague") {
+			t.Fatal("гость должен видеть одинаковую безопасную подсказку для недоступной ссылки")
 		}
 	}
 	baseURL, _ := url.Parse(e.srv.URL)

@@ -183,3 +183,32 @@ func TestMarkdownUserTextIsLiteral(t *testing.T) {
 		}
 	}
 }
+
+func TestHTMLScreenThemeDoesNotChangeArchiveOrPrint(t *testing.T) {
+	d := sample()
+	for _, variant := range []struct {
+		preference, media string
+		dark, system      bool
+	}{
+		{"", "@media screen", true, true},
+		{"dark", "@media screen", true, false},
+		{"light", "", false, false},
+		{"unexpected", "@media screen", true, true},
+	} {
+		d.ScreenTheme = variant.preference
+		b, err := Bytes(d, "html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		page := string(b)
+		if strings.Contains(page, "color-scheme: dark;") != variant.dark ||
+			strings.Contains(page, "(prefers-color-scheme: dark)") != variant.system ||
+			!strings.Contains(page, variant.media) || !strings.Contains(page, "@media print") {
+			t.Fatalf("неверная экранная палитра (%q)", variant.preference)
+		}
+	}
+	archive, err := Bytes(d, "json")
+	if err != nil || strings.Contains(string(archive), "ScreenTheme") || strings.Contains(string(archive), "unexpected") {
+		t.Fatal("настройка экрана попала в данные отчёта")
+	}
+}

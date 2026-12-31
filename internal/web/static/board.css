@@ -13,6 +13,24 @@
 .board-card-weight .weight-author { color: var(--muted); font-weight: 400; white-space: normal; }
 .board-dialog-head, .board-modal-scrim { display: none; }
 
+/* Frame 005: cards sit on lighter surfaces than their lanes. Keep metadata
+   and actual column/card counts dynamic instead of hard-coding the sample. */
+.page .board-scroll .board-column { background: #f4f4f4; }
+.page .board-scroll .board-column .board-card { background: var(--bg); }
+:root[data-theme=dark] .page .board-scroll .board-column { background: var(--canvas); }
+@media (min-width: 1025px) {
+  .board-scroll .board-track { width: 100%; gap: 20px; }
+  .board-scroll .board-column {
+    flex: 0 0 max(250px, calc((100% - 60px) / 4)); min-width: 0; padding: 20px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1024px) {
+  .board-scroll .board-track {
+    width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px;
+  }
+  .board-scroll .board-column { min-width: 0; width: 100%; padding: 20px; }
+}
+
 @media (max-width: 760px) {
   .board-scroll { overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; }
   .board-scroll .board-track {
@@ -29,61 +47,89 @@
     scroll-snap-align: start;
   }
   .board-scroll:has([data-dragging]) { scroll-snap-type: none; }
-  body.board-dialog-open { overflow: hidden; }
-  .board-modal-scrim:not([hidden]) {
-    display: block;
-    position: fixed;
-    z-index: 100;
-    inset: 0;
-    margin: 0;
-    width: 100%;
-    height: 100%;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: rgba(1, 20, 37, .32);
-    cursor: default;
-  }
+}
+
+/* The mockup has two distinct surfaces: a 425px anchored menu for columns,
+   and a 600px edge panel for card work. Only the enhanced form leaves flow. */
+body.board-dialog-open { overflow: hidden; }
+.board-modal-scrim:not([hidden]) {
+  display: block; position: fixed; z-index: 100; inset: 0; width: 100%; height: 100%;
+  padding: 0; margin: 0; border: 0; border-radius: 0; cursor: default;
+  background: rgba(42, 45, 48, .20);
+}
+:root[data-theme=dark] .board-modal-scrim { background: rgba(0, 7, 12, .26); }
+@media (min-width: 761px) {
+  body .board-modal-scrim[data-kind="popover"] { background: transparent; }
+}
+
+details[data-board-dialog] > .board-form {
+  --board-edge: #dde2e5;
+  --board-input-edge: #aebcc4;
+  --board-input-bg: var(--bg);
+  position: fixed; z-index: 101; inset: 0 0 0 auto;
+  width: min(600px, 100%); min-width: 0; max-width: 100%; height: 100dvh;
+  margin: 0; padding: 16px 21px 24px;
+  align-content: start; gap: 10px; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--bg); color: var(--ink); border: 1px solid var(--board-edge);
+  box-shadow: -6px 0 24px rgba(1, 20, 37, .09);
+}
+:root[data-theme=dark] details[data-board-dialog] > .board-form {
+  --board-edge: #345064; --board-input-edge: #345064; --board-input-bg: #153247;
+}
+details[data-board-dialog][data-board-overlay="popover"] > .board-form {
+  inset: var(--board-pop-top, 12px) auto auto var(--board-pop-left, 12px);
+  width: min(425px, calc(100vw - 24px)); height: auto; max-height: calc(100dvh - 24px);
+  box-shadow: 0 8px 24px rgba(1, 20, 37, .12);
+}
+details[data-board-dialog] .board-dialog-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) 40px; align-items: center;
+  gap: 8px 12px; width: 100%; min-width: 0;
+}
+.board-dialog-kind {
+  color: #096a99; font: 600 11px/1.35 var(--sans); letter-spacing: .055em; text-transform: uppercase;
+}
+.board-dialog-head h2, .board-column .board-dialog-head h2 {
+  grid-column: 1/-1; margin: 0; font: 500 27px/1.18 var(--sans); color: var(--ink);
+  letter-spacing: -.035em; overflow-wrap: anywhere;
+}
+:root[data-theme=dark] .board-dialog-kind { color: #70d5ff; }
+.board-dialog-context { grid-column: 1/-1; margin: 0; color: var(--muted); font: 400 15px/1.4 var(--sans); }
+.board-dialog-head button {
+  display: grid; place-items: center; width: 40px; height: 40px; padding: 0;
+  font: 400 26px/1 var(--sans); color: var(--muted); border: 0; border-radius: 50%;
+  background: transparent; cursor: pointer;
+}
+.board-dialog-head button:hover { color: var(--ink); background: var(--surface); }
+details[data-board-dialog] .board-form .field { gap: 7px; font-size: 13px; }
+.board-editor-section { display: none; }
+details[data-board-dialog] .board-editor-section { display: block; font: 500 16px/1.4 var(--sans); margin: 0; }
+details[data-board-dialog] .board-dialog-head { margin-bottom: 6px; }
+details[data-board-dialog] .board-form .field :is(input, select, textarea) {
+  width: 100%; min-width: 0; max-width: 100%; height: 44px; padding: 8px 12px;
+  border: 1px solid var(--board-input-edge); border-radius: 4px; background: var(--board-input-bg);
+  color: var(--ink); font: 400 15px/1.4 var(--sans);
+}
+details[data-board-dialog] .board-form .field textarea { height: 73px; min-height: 73px; resize: vertical; }
+details[data-board-dialog] .board-form .field :is(input, select, textarea):focus-visible {
+  border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px;
+}
+details[data-board-dialog] .board-form .hint { font-size: 12px; }
+details[data-board-dialog] .board-form .row-actions {
+  width: 100%; border-top: 1px solid var(--board-edge); padding-top: 14px; gap: 8px;
+}
+details[data-board-dialog] .board-form .alert.err {
+  margin: 0; padding: 0; background: none; color: var(--danger); font-size: 14px;
+}
+@media (max-width: 760px) {
+  .board-modal-scrim:not([hidden]) { background: rgba(1,20,37,.32); }
+  details[data-board-dialog] .board-form .field textarea { height: 94px; }
+  /* Keep the requested dimmed preview of the board visible beside the form. */
   details[data-board-dialog] > .board-form {
-    position: fixed;
-    z-index: 101;
-    inset: 50% auto auto 50%;
-    transform: translate(-50%, -50%);
-    width: min(480px, calc(100vw - 24px));
-    max-height: calc(100dvh - 32px);
-    min-width: 0;
-    overflow-y: auto;
-    overscroll-behavior-y: contain;
-    margin: 0;
-    padding: 20px 16px;
-    background: var(--bg);
-    border: 1px solid var(--line);
-    box-shadow: 0 12px 42px rgba(1, 20, 37, .17);
+    width: calc(100% - 12px); max-width: 600px; padding: 14px 16px 22px;
   }
-  details[data-board-dialog] .board-dialog-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-    width: 100%;
-    margin-bottom: 6px;
+  details[data-board-dialog][data-board-overlay="popover"] > .board-form {
+    inset: clamp(12px, 10dvh, 90px) 12px auto auto; width: min(425px, calc(100% - 24px));
+    max-height: calc(100dvh - clamp(12px, 10dvh, 90px) - 12px);
   }
-  .board-dialog-head h2 {
-    margin: 8px 0 0;
-    font: 500 22px/1.2 var(--sans);
-    color: var(--ink);
-    overflow-wrap: anywhere;
-  }
-  .board-dialog-head button {
-    flex: none;
-    width: 44px;
-    height: 44px;
-    font: 26px/1 var(--sans);
-    color: var(--muted);
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    cursor: pointer;
-  }
-  .board-dialog-head button:hover { color: var(--ink); background: var(--surface); }
+  details[data-board-dialog] .board-form .field :is(input, select, textarea) { font-size: 16px; }
 }

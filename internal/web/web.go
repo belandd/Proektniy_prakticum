@@ -212,7 +212,10 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, nam
 func (h *Handler) errorPage(w http.ResponseWriter, r *http.Request, status int, msg string) {
 	b := h.base(r, "Ошибка")
 	b.Error = msg
-	h.render(w, r, status, "error.html", struct{ Base }{b})
+	h.render(w, r, status, "error.html", struct {
+		Base
+		UnavailableContribution bool
+	}{b, b.User.ID == 0 && status == http.StatusNotFound && r.URL.Path == "/shared/contribution"})
 }
 
 // fail показывает ошибку прикладного слоя пользователю.
