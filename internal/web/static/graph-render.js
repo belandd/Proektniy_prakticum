@@ -29,7 +29,7 @@ function drawTeamPulseGraph(ctx, {w, h, panX, panY, scale, nodes, links, folders
     if (recommendation) ctx.strokeStyle = palette.recommendation;
     else if (lit) ctx.strokeStyle = nodeColor(source);
     else ctx.strokeStyle = kind === 'change' ? palette.accent : palette.edge;
-    ctx.lineWidth = (.6 + Math.log1p(Math.max(0,Number(weight)||0)) * .45) * Math.min(scale, 1.5);
+    ctx.lineWidth = (.6 + Math.log1p(Math.max(0,Number(weight)||0)) * .45) * Math.min(scale, w >= 1000 && window.innerWidth >= 1800 ? 3.5 : 1.5);
     // Пунктиром отмечены рекомендации ревьюеров.
     ctx.setLineDash?.(recommendation ? [4,4] : []);
     ctx.beginPath();

@@ -18,7 +18,8 @@
   <button type="button" aria-pressed="false" aria-controls="pr-graph-view">История файлов</button>
   <button type="button" aria-pressed="false" aria-controls="pr-board">Pull Requests <span id="pr-count"></span></button>
 </nav>
-<section id="pr-board" hidden>
+<section id="pr-board" aria-label="Очередь PR" hidden>
+<h2 class="pr-dock-heading" hidden>Очередь PR</h2>
 <div id="flow" data-url="/api/projects/{{.Project.ID}}/reviews"></div>
 <details id="pr-legacy"><summary>Анализ файлов, граф и метрики первого ревью</summary>
 <div class="pr-bar"><div><strong id="pr-update">Загрузка…</strong><div id="pr-notice" role="status"></div></div>

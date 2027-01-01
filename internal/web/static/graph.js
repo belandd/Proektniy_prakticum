@@ -81,7 +81,11 @@
       top = Math.min(top, n.y - n.r);
       bottom = Math.max(bottom, n.y + n.r);
     }
-    scale = Math.max(.08, Math.min(1.35, Math.max(40,w - 104) / Math.max(1,right - left), Math.max(40,h - 116) / Math.max(1,bottom - top)));
+    // A wider, taller canvas gets a larger uniform fit (not a horizontal
+    // stretch). The same scale drives positions, node radii, edges and hits.
+    const fitLimit = window.innerWidth >= 1800
+      ? Math.max(1.35, Math.min(3.5, w / 600, h / 330)) : 1.35;
+    scale = Math.max(.08, Math.min(fitLimit, Math.max(40,w - 104) / Math.max(1,right - left), Math.max(40,h - 116) / Math.max(1,bottom - top)));
     panX = -(left + right) * scale / 2;
     panY = -(top + bottom) * scale / 2 - 8;
     draw();
@@ -94,7 +98,8 @@
     canvas.width = w * ratio;
     canvas.height = h * ratio;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    fit();
+    if (selected?.files) fit([selected, ...selected.files]);
+    else fit();
   }).observe(canvas);
 
   // Сначала раскладываем узлы без отрисовки промежуточных кадров.

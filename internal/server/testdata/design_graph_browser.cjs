@@ -273,6 +273,53 @@ async function run() {
       await noPageOverflow("graph@" + width);
       await screenshot("graph-"+width);
     }
+    // Foldable and widescreen: same graph, same live queue, no duplicated
+    // assignment controls. The resize checks operate only on fixture data.
+    await goto(graphRoute, "document.querySelector('.graph.analyzing aside')?.textContent.includes('PR #20')");
+    const graphGeometry = () => value(`(() => {
+      const box = sel => {const r=document.querySelector(sel).getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+      const canvas=document.querySelector('.graph canvas');
+      return {graph:box('.graph-main'),detail:box('.graph aside'),queue:box('#pr-board'),
+        dock:document.querySelector('#reviews').hasAttribute('data-queue-dock'),
+        hidden:document.querySelector('#pr-board').hidden,
+        queueCount:document.querySelectorAll('#pr-board').length,flowCount:document.querySelectorAll('#flow').length,
+        canvas:[canvas.clientWidth,canvas.clientHeight,canvas.width,canvas.height],
+        fit:document.querySelector('.graph-zoom button:nth-of-type(2)').textContent};
+    })()`);
+    let wideFit;
+    for (const [width,height] of [[320,700],[420,860],[600,900],[720,900],[834,980],[1000,1000],
+      [1920,1080],[2560,1440],[3440,1440],[5120,1440]]) {
+      await viewport(width,height);
+      await wait(`innerWidth===${width} && document.querySelector('#reviews').hasAttribute('data-queue-dock')===${width>=4800}`,"responsive graph dock state");
+      await delay(160);
+      const g=await graphGeometry();
+      assert.ok(g.canvas.every(n=>n>0) && g.queueCount===1 && g.flowCount===1,"single graph/queue@"+width+" "+JSON.stringify(g));
+      assert.ok(g.canvas[0]===g.canvas[2]&&g.canvas[1]===g.canvas[3],"canvas raster matches layout@"+width);
+      if (width>=720) assert.ok(g.detail[0]>=g.graph[0]+g.graph[2]-1&&Math.abs(g.detail[1]-g.graph[1])<2,"side-by-side graph and detail@"+width+" "+JSON.stringify(g));
+      else assert.ok(g.detail[1]>=g.graph[1]+g.graph[3]-1,"folded graph then details@"+width);
+      if(width>=4800) assert.ok(g.dock&&!g.hidden&&g.queue[0]>=g.detail[0]+g.detail[2]-1&&Math.abs(g.queue[1]-g.graph[1])<2,"real queue dock@"+width+" "+JSON.stringify(g));
+      else assert.ok(!g.dock&&g.hidden,"queue separate outside 32:9");
+      if(width===1920) wideFit=parseInt(g.fit,10);
+      if(width>=2560) assert.ok(parseInt(g.fit,10)>=wideFit,"wide fit must not become smaller");
+      await noPageOverflow("responsive graph@"+width);
+    }
+    await click(".review-views button:nth-child(2)");
+    await wait("!document.querySelector('.graph').classList.contains('analyzing') && document.querySelector('.graph aside').textContent.includes('Иван')","32:9 history");
+    await check("!document.querySelector('#pr-board').hidden && document.querySelector('#reviews').hasAttribute('data-queue-dock')","history keeps live dock");
+    await click(".review-views button:first-child");
+    await wait("document.querySelector('.graph.analyzing aside')?.textContent.includes('PR #20')","graph from history");
+    await click(".review-views button:nth-child(3)");
+    await check("!document.querySelector('#pr-board').hidden&&document.querySelector('.graph').hidden&&!document.querySelector('#reviews').hasAttribute('data-queue-dock')","full queue tab");
+    await click(".review-views button:first-child");
+    await wait("!!document.querySelector('#flow article .flow-row-links button')","dock populated");
+    await click("#flow article .flow-row-links button");
+    await wait("!!document.querySelector('#flow .flow-modal[open]')","dock detail dialog");
+    await viewport(834,980);
+    await wait("document.querySelector('.review-views button:nth-child(3)').getAttribute('aria-pressed')==='true'&&!document.querySelector('#pr-board').hidden&&!!document.querySelector('#flow .flow-modal[open]')","resize preserves open dock modal");
+    await click("#flow .flow-modal .pr-dialog-header button");
+    await click(".review-views button:first-child");
+    await wait("document.querySelector('.graph.analyzing aside')?.textContent.includes('PR #20')&&document.querySelector('#pr-board').hidden","return to compact graph");
+    console.log("PASS foldable/widescreen Graph PR: 10 viewports, live dock, history, full queue, modal preserved on resize");
     for(const width of [390,320]){
       await viewport(width,980);
       await goto("/projects", "!!document.querySelector('.project-grid')");

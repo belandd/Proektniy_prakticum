@@ -81,12 +81,33 @@
     graph.dispatchEvent(new CustomEvent('pullgraph', {detail}));
   }
 
+  // Keep a single live queue in the layout: on an ultrawide screen it is
+  // beside the graph, otherwise it is a separate tab, including after resize.
+  function queueLayout() {
+    const pulls = current === pullTab;
+    const docked = !!current && !pulls && window.innerWidth >= 4800;
+    const queue = $('board');
+    if (!pulls && !docked && queue.contains(document.activeElement))
+      current?.focus({preventScroll:true});
+    root.toggleAttribute('data-queue-dock', docked);
+    queue.hidden = !(pulls || docked);
+    queue.querySelector('.pr-dock-heading').hidden = !docked;
+  }
+  window.addEventListener('resize', () => {
+    // Preserve a real Code Review dialog on resize rather than hiding its
+    // ancestor in the middle of an assignment or settings change.
+    if (window.innerWidth < 4800 && root.hasAttribute('data-queue-dock') &&
+        root.querySelector('#pr-board .flow-modal[open]')) {
+      show(pullTab);
+    } else queueLayout();
+  });
+
   function show(tab, detail) {
     if (dialog.open) dialog.close();
     if (current === pullTab) position = scrollY;
     current = tab;
     const pulls = tab === pullTab;
-    $('board').hidden = !pulls;
+    queueLayout();
     graph.hidden = pulls;
     for (const button of views.keys()) button.setAttribute('aria-pressed', String(button === tab));
     const { title, description } = views.get(tab);

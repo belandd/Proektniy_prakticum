@@ -20,6 +20,12 @@
 {{block "pageHead" .}}{{end}}
 <link rel="stylesheet" href="{{asset "design.css"}}">
 {{if and .User.ID (not .Project) (not .Shared)}}<link rel="stylesheet" href="{{asset "catalog.css"}}">{{end}}
+<link rel="stylesheet" href="{{asset "responsive-shell.css"}}">
+<link rel="stylesheet" href="{{asset "responsive-auth.css"}}">
+<link rel="stylesheet" href="{{asset "responsive-dashboard.css"}}">
+<link rel="stylesheet" href="{{asset "responsive-board.css"}}">
+<link rel="stylesheet" href="{{asset "responsive-graph.css"}}">
+<link rel="stylesheet" href="{{asset "responsive-secondary.css"}}">
 <script src="{{asset "design.js"}}"></script>
 </head>
 <body>

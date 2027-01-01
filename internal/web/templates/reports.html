@@ -12,6 +12,7 @@
   {{range .Filter.Presets}}<a href="/projects/{{$p.ID}}/reports?days={{.}}&team={{$.Filter.TeamID}}" {{if eq . $.Filter.Preset}}aria-current="true"{{end}}>{{if eq . 84}}12 недель{{else}}{{.}} дн{{end}}</a>{{end}}
 </nav>
 
+<div class="reports-workspace">
 <form method="post" action="/projects/{{$p.ID}}/reports" class="genbar">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <div class="genbar-title">
@@ -28,6 +29,7 @@
   <button class="btn btn-accent btn-lg push">Сформировать отчёт <span aria-hidden="true">→</span></button>
 </form>
 
+<div class="reports-archive">
 <h2 class="display-s">Архив отчётов</h2>
 <section class="rlist">
   {{if .Reports}}
@@ -50,4 +52,6 @@
   <div class="empty"><p class="empty-title">История пуста</p><p class="muted">Отчётов пока нет — сформируйте первый выше.</p></div>
   {{end}}
 </section>
+</div>
+</div>
 {{end}}

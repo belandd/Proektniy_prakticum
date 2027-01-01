@@ -7,7 +7,7 @@
 {{$overview := eq .Tab "overview"}}
 {{$analytics := or .AuthorView (eq .Tab "analytics")}}
 {{if .AuthorView}}
-<section class="hero">
+<section class="hero dashboard-author-hero">
   <div class="hero-title">
     <div class="crumbs">
       {{if .Shared}}<span>{{$p.Name}}</span><i>/</i><span>Мой вклад · только просмотр</span>
@@ -85,7 +85,7 @@
 {{end}}
 
 {{if and (not .AuthorView) (eq .Tab "team")}}
-<section class="metrics">
+<section class="metrics dashboard-team-metrics">
   <h2>Показатели за период</h2>
   <div><strong>{{len $d.Snapshot.Authors}}</strong>Разработчиков в команде</div>
   <div><strong>{{$s.Commits}}</strong>Коммитов за период</div>
@@ -105,6 +105,7 @@
 </section>
 {{end}}
 {{if $overview}}
+<div class="dashboard-overview-layout">
 <div class="twopanel dashboard-overview-panel">
   <section>
     <div class="subheading"><h2>{{if eq (len .Risks) 3}}Три главных риска{{else}}Риски команды{{end}}</h2><a href="{{.Links.Analytics}}">Вся аналитика →</a></div>
@@ -137,6 +138,7 @@
     {{else}}<p class="note">За этот период недостаточно данных для оценки.</p>{{end}}
   </div>
 </section>
+</div>
 <section class="directions"><div>
   <h2>Разделы проекта</h2><p>Перейдите к участникам, задачам или метрикам разработки.</p>
   <nav><a href="/">Проекты</a><a href="{{.Links.Analytics}}">Аналитика</a>
@@ -158,6 +160,8 @@
 </section>
 
 {{else}}
+<div class="dashboard-analytics-layout">
+<div class="dashboard-quality-group">
 <section id="quality-score">
     <h2 class="display-xs" id="quality-title">Индекс качества · практики и выпуски</h2>
     {{with .Quality}}
@@ -192,6 +196,7 @@
   {{with $d.Snapshot.Delivery.OldestUnansweredRef}}<p class="note wrap-any">Дольше всего без ответа · <a href="/projects/{{$p.ID}}/delivery?review={{.}}">{{.}}</a></p>{{end}}
 </section>
 {{end}}
+{{if not .AuthorView}}</div><div class="dashboard-delivery-group">{{end}}
 
 {{with $d.Agents}}
 <section class="block {{if not .Groups}}compactline{{end}}" id="agents">
@@ -263,9 +268,10 @@
   </details>
 </section>
 {{end}}
+{{if not .AuthorView}}</div>{{end}}
 
 {{with $d.Recommendations}}
-<section class="split">
+<section class="split dashboard-recommendations">
   <div class="split-side">
     <h2 class="display-s">Выводы и&nbsp;рекомендации</h2>
     <p class="note">Выводы учитывают значения метрик и изменения к прошлому периоду.</p>
@@ -282,7 +288,7 @@
 </section>
 {{end}}
 
-<section class="row-2 {{if not $d.Snapshot.HasProviderData}}row-1{{end}}">
+<section class="row-2 dashboard-charts {{if not $d.Snapshot.HasProviderData}}row-1{{end}}">
   <figure class="panel">
     <figcaption class="panel-cap">
       <h2 class="display-xs">Коммиты по неделям</h2>
@@ -304,7 +310,7 @@
 {{end}}
 {{if eq .Tab "team"}}
 {{if not .AuthorView}}
-<section class="block">
+<section class="block dashboard-team-contributors">
   <div class="block-head">
     <h2 class="display-s">Вклад разработчиков</h2>
     <label class="check"><input type="checkbox" name="allColumns"> Все показатели</label>
@@ -459,7 +465,7 @@
 {{end}}
 {{if $analytics}}
 {{with $d.Snapshot.Hotspots}}{{$top := (index . 0).Changes}}
-<section class="split">
+<section class="split dashboard-hotspots">
   <div class="split-side">
     <h2 class="display-s">Горячие точки кода</h2>
     <p class="note">Файлы, которые меняются чаще всего. Много изменений от многих авторов — кандидат на рефакторинг.</p>
@@ -475,7 +481,7 @@
 </section>
 {{end}}
 
-<section class="block">
+<section class="block dashboard-all-metrics">
   <div class="block-head">
     <h2 class="display-s">Все метрики и как они считаются</h2>
     <label class="check"><input type="checkbox" name="withValues" checked> Только с данными</label>
@@ -489,6 +495,7 @@
   </table>
   </div>
 </section>
+{{if not .AuthorView}}</div>{{end}}
 {{end}}
 {{if or $overview $analytics}}
 <script type="application/json" id="chart-data">{{.Charts}}</script>
