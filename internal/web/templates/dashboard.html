@@ -3,6 +3,7 @@
 {{$p := .Project}}{{$d := .Data}}{{$s := .Data.Snapshot.Summary}}
 {{$action := printf "/projects/%d" $p.ID}}{{if .AuthorView}}{{$action = printf "/projects/%d/authors/%d" $p.ID .AuthorID}}{{end}}{{if .Shared}}{{$action = "/shared/contribution"}}{{end}}
 
+{{$emptyTeam := and (eq .Tab "team") (not .AuthorView) (not $d.Snapshot.Authors)}}
 {{$overview := eq .Tab "overview"}}
 {{$analytics := or .AuthorView (eq .Tab "analytics")}}
 {{if .AuthorView}}
@@ -71,9 +72,9 @@
   </form>
   {{end}}
 </div>
-{{with $p.SyncError}}<p class="sync-err" role="alert">{{.}} <a href="/projects/{{$p.ID}}/settings#source">Исправить настройки источника</a></p>{{end}}
+{{if and (not $emptyTeam) $p.SyncError}}<p class="sync-err" role="alert">{{$p.SyncError}} <a href="/projects/{{$p.ID}}/settings#source">Исправить настройки источника</a></p>{{end}}
 {{end}}
-{{if and (not $d.Snapshot.HasActivity) (not .Running)}}
+{{if and (not $emptyTeam) (not $d.Snapshot.HasActivity) (not .Running)}}
 <section class="empty" role="status">
   {{if eq $p.SyncStatus "never"}}<p class="empty-title">Данные ещё не загружены</p><p class="muted">Запустите первую синхронизацию.</p>
   {{else}}<p class="empty-title">За выбранный период коммитов нет</p>
@@ -321,7 +322,16 @@
       <td class="n">{{num .MedianCommitSize}}</td><td class="n">{{pct .TestRatio}}</td><td class="n">{{pct .MessageQuality}}</td>
       <td class="n">{{.MRMerged}}</td><td class="n">{{hours .MRLeadTimeMedianH}}</td><td class="n">{{.ReviewsGiven}}</td>
       <td class="n">{{.IssuesClosed}}</td><td class="n">{{.FilesOwned}}</td></tr>
-    {{else}}<tr><td colspan="12" class="faint">Нет активности за период.</td></tr>{{end}}
+    {{else}}
+    <tr><td colspan="12" class="team-status faint">
+      {{if $p.SyncError}}
+      <p class="sync-err" role="alert">{{$p.SyncError}} <a href="/projects/{{$p.ID}}/settings#source">Исправить настройки источника</a></p>
+      {{else if .Running}}Синхронизация…
+      {{else if eq $p.SyncStatus "never"}}Данные ещё не загружены. Запустите первую синхронизацию.
+      {{else}}Нет активности за период.{{end}}
+      {{if and .LastCommitAt (not .Running)}}<a href="{{.DataURL}}">Показать период с данными</a>{{end}}
+    </td></tr>
+    {{end}}
     </tbody>
   </table>
   </div>

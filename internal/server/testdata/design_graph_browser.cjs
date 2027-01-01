@@ -105,8 +105,9 @@ async function run() {
     const authSizes = [];
     for (const [width,height,theme] of [[1440,980,"light"],[1440,720,"light"],[1200,780,"dark"],[834,980,"light"],[390,844,"light"],[320,700,"light"]]) {
       await viewport(width,height);
-      await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:theme}]});
+      await send("Emulation.setEmulatedMedia",{features:[{name:"prefers-color-scheme",value:"dark"}]});
       let ref;
+      await value(theme === "dark" ? "localStorage.setItem('tp-theme','dark')" : "localStorage.removeItem('tp-theme')");
       for (const route of ["/login","/register"]) {
         if (!ref) await goto(route, "!!document.querySelector('.auth-switch')");
         else { await click('.auth-switch a:not([aria-current])'); await wait("location.pathname==='/register' && document.readyState==='complete'", "switch to register"); }
@@ -183,7 +184,7 @@ async function run() {
         }
         if(label==="Доска"){
           await check("document.querySelector('.board-header h1').textContent==='Доска' && getComputedStyle(document.querySelector('.board-header .crumbs')).display!=='none'", "board heading and project name");
-          await check("getComputedStyle(document.querySelector('.board-column')).backgroundColor==='rgb(244, 244, 244)' && getComputedStyle(document.querySelector('.board-card')).borderRadius==='16px'", "rounded cards on light gray columns");
+          await check("getComputedStyle(document.querySelector('.board-column')).backgroundColor==='rgb(232, 234, 235)' && getComputedStyle(document.querySelector('.board-card')).borderRadius==='16px'", "rounded cards on light gray columns");
           if(width>760) await check("getComputedStyle(document.querySelector('.board-column')).borderRadius==='24px' && document.querySelector('.board-column').offsetWidth===288", "original board column dimensions");
           await screenshot("kanban-"+width);
         }
@@ -350,6 +351,15 @@ async function run() {
     await goto("/projects/"+emptyProject+"/graph", "document.querySelector('.graph').classList.contains('tree-view') && document.querySelector('.graph aside').textContent.includes('Коммит')");
     await check("document.getElementById('pr-picker').value==='' && !document.querySelector('.graph').classList.contains('analyzing')", "no active PR: tree fallback");
     await screenshot("graph-empty");
+    const teamLayout = async id => {
+      await goto("/projects/"+id+"?view=team&from=2001-01-01&to=2001-01-02", "!!document.querySelector('.contributors .team-status')");
+      await value("document.fonts.ready.then(()=>true)");
+      return value("[...document.querySelectorAll('.trail,.heading,.metrics,.contributors')].map(e=>e.getBoundingClientRect().top)");
+    };
+    const teamPositions = await teamLayout(project);
+    assert.deepEqual(await teamLayout(emptyProject),teamPositions,"sync error keeps team metrics and table in place");
+    await check("!!document.querySelector('.team-status [role=alert] a')", "source settings remain accessible");
+    await screenshot("team-sync-error");
     const authChecks = await value(`(async()=>{
       const url='/api/projects/${project}/pulls/20/reviewers';
       const csrf=(await (await fetch('/projects/${project}/graph')).text()).match(/data-csrf="([^"]+)"/)?.[1];

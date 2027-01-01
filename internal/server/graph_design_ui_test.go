@@ -43,6 +43,9 @@ func TestGraphDesignBrowser(t *testing.T) {
 	}
 	p := create("Orbit PR fixture")
 	empty := create("Orbit no active PR")
+	if err := e.app.Store.SetSyncState(ctx, empty.ID, domain.SyncFailed, "Ошибка доступа к репозиторию", ""); err != nil {
+		t.Fatal(err)
+	}
 	board := domain.NewBoard()
 	board.Columns[0].Cards = []domain.BoardCard{{ID: 4, Title: "Weighted fixture", Points: 2}}
 	board.Columns[1].Cards = []domain.BoardCard{{ID: 5, Title: "Unweighted fixture"}}

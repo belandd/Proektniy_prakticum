@@ -30,3 +30,6 @@
     background: var(--surface);
   }
 }
+
+.contributors .team-status { overflow-wrap: anywhere; }
+.contributors .team-status .sync-err { max-width: none; }

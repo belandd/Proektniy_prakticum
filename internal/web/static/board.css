@@ -1,15 +1,15 @@
 /* Keep the original board spacing and surfaces local to this page. */
-body:has(.page .board-header) { background: var(--bg); }
+body:has(.page .board-header) { background: var(--canvas); }
 main.page { max-width: 1280px; --radius: 24px; }
 :root:not([data-theme=dark]) main.page { --ink: #2a2a2d; color: var(--ink); }
 .page > .trail { display: none; }
 .page .board-header .hero-title .crumbs { display: flex; overflow-wrap: anywhere; }
 .page .board-header .display-xl { line-height: 1; letter-spacing: -.02em; }
 .page .board-scroll .board-column { background: var(--surface); border-radius: var(--radius); }
+:root:not([data-theme=dark]) .page .board-scroll .board-column { background: #e8eaeb; }
 .page .board-scroll .board-card { background: var(--bg); border-radius: 16px; }
 .page .board-add-card > .btn-white { background: var(--bg); border-color: var(--bg); }
 .page .board-add-card > .btn-white:hover:not(:disabled) { background: var(--accent-soft); color: var(--ink); }
-:root[data-theme=dark] .page .board-scroll .board-column { background: var(--canvas); }
 
 .board-card-weight {
   display: inline;

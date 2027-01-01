@@ -116,8 +116,8 @@
     .footer { padding: 24px; }
   }
 
-  {{if ne .ScreenTheme "light"}}
-  @media screen {{if ne .ScreenTheme "dark"}}and (prefers-color-scheme: dark){{end}} {
+  {{if eq .ScreenTheme "dark"}}
+  @media screen {
     :root {
       color-scheme: dark;
       --bg: #071a2a;

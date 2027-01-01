@@ -7,7 +7,7 @@
   }
   try {
     const savedTheme = localStorage.getItem("tp-theme");
-    root.dataset.theme = savedTheme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    root.dataset.theme = savedTheme === "dark" ? "dark" : "light";
     try { setReportTheme(savedTheme); } catch {}
   } catch { root.dataset.theme = "light"; }
 
