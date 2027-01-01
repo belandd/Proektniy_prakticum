@@ -1,6 +1,7 @@
 {{define "pageHead"}}
 <script src="{{asset "auth-switch.js"}}" defer></script>
 <script src="{{asset "auth-video.js"}}" defer></script>
+<script type="module" src="{{asset "offline.js"}}"></script>
 {{end}}
 {{define "content"}}
 {{$register := eq .Mode "register"}}

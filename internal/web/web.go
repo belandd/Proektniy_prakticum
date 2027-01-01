@@ -53,6 +53,7 @@ func New(a *app.App, auth *httpx.Auth) (*Handler, error) {
 
 // Register подключает маршруты страниц.
 func (h *Handler) Register(mux *http.ServeMux) {
+	registerPWA(mux)
 	static, _ := fs.Sub(staticFS, "static")
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServerFS(static))))
 	mux.HandleFunc("GET /home", h.home)

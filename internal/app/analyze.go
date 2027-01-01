@@ -22,6 +22,13 @@ type Scope struct {
 
 // Analyze рассчитывает метрики, тренды, рекомендации и вклад за период.
 func (a *App) Analyze(ctx context.Context, projectID int64, period domain.Period, scope Scope) (*report.Data, error) {
+	return a.AnalyzeWithHistory(ctx, projectID, period, scope, nil)
+}
+
+// AnalyzeWithHistory позволяет выгрузить исходные данные без повторного
+// чтения истории. visit получает данные без ботов, включая предысторию для
+// расчёта владения кодом. Сохранять следует только выбранный период.
+func (a *App) AnalyzeWithHistory(ctx context.Context, projectID int64, period domain.Period, scope Scope, visit func(*domain.Dataset)) (*report.Data, error) {
 	if err := period.Validate(); err != nil {
 		return nil, fmt.Errorf("%w: %v", domain.ErrInvalid, err)
 	}
@@ -96,6 +103,9 @@ func (a *App) Analyze(ctx context.Context, projectID int64, period domain.Period
 			}
 		}
 		d.Recommendations = recs
+	}
+	if visit != nil {
+		visit(ds)
 	}
 	return d, nil
 }

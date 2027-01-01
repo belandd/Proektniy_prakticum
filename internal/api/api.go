@@ -25,6 +25,9 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	route := func(pattern string, fn http.HandlerFunc) {
 		mux.Handle(pattern, h.Auth.API(h.owned(fn)))
 	}
+	route("GET /api/offline", h.browserOnly(h.offlineSession))
+	route("GET /api/projects/{id}/offline", h.browserOnly(h.offline))
+	route("PUT /api/projects/{id}/offline/{iid}", h.browserOnly(h.offlineReview))
 	route("GET /api/projects", h.listProjects)
 	route("POST /api/projects", h.createProject)
 	route("GET /api/projects/{id}", h.getProject)

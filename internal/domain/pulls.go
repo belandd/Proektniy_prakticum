@@ -53,6 +53,7 @@ type Experience struct {
 }
 
 type Assignment struct {
+	Operation     string `json:",omitempty"`
 	IID           int
 	Actor         string
 	At            time.Time

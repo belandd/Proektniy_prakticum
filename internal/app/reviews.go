@@ -320,6 +320,19 @@ func (a *App) ReviewSettings(ctx context.Context, id int64, c domain.ReviewConfi
 }
 
 func (a *App) AssignReview(ctx context.Context, id int64, iid int, actor string, before, after []string, publish bool) error {
+	return a.assignReview(ctx, id, iid, actor, before, after, publish, "", "")
+}
+
+// OfflineReview сохраняет только внутреннее назначение. Повтор после
+// потери ответа распознаётся по журналу под той же блокировкой проекта.
+func (a *App) OfflineReview(ctx context.Context, id int64, iid int, actor string, before, after []string, operation, head string) error {
+	if operation == "" || slices.Equal(before, after) {
+		return domain.ErrInvalid
+	}
+	return a.assignReview(ctx, id, iid, actor, before, after, false, operation, head)
+}
+
+func (a *App) assignReview(ctx context.Context, id int64, iid int, actor string, before, after []string, publish bool, operation, head string) error {
 	p, err := a.Store.GetProject(ctx, id)
 	if err != nil {
 		return err
@@ -360,6 +373,19 @@ func (a *App) AssignReview(ctx context.Context, id int64, iid int, actor string,
 		if r.IID != iid {
 			continue
 		}
+		if operation != "" {
+			for _, e := range r.Audit {
+				if e.Operation == operation {
+					if e.Actor == actor && slices.Equal(e.Before, before) && slices.Equal(e.After, after) {
+						return nil
+					}
+					return domain.ErrConflict
+				}
+			}
+			if head != r.HeadSHA {
+				return invalid("версия PR изменилась")
+			}
+		}
 		if !r.Active || !slices.Equal(before, r.Assigned) {
 			return invalid("состояние PR изменилось, обновите очередь")
 		}
@@ -370,7 +396,7 @@ func (a *App) AssignReview(ctx context.Context, id int64, iid int, actor string,
 			}
 			seen[k] = true
 		}
-		entry := domain.Assignment{IID: iid, Actor: actor, At: time.Now().UTC(), Before: before, After: after, Mode: "local"}
+		entry := domain.Assignment{Operation: operation, IID: iid, Actor: actor, At: time.Now().UTC(), Before: before, After: after, Mode: "local"}
 		if publish {
 			if !b.CanPublish {
 				return invalid("нет подключения с токеном")
